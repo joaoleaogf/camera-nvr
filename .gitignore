@@ -1,0 +1,10 @@
+# Segredos (senha das cameras) - NUNCA versionar
+config.cmd
+
+# Binarios do ffmpeg (instale via winget)
+bin/
+
+# Gravacoes e logs
+recordings/
+*.mkv
+*.log
