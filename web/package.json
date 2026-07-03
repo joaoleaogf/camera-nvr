@@ -1,0 +1,14 @@
+{
+  "name": "camera-nvr-web",
+  "version": "1.0.0",
+  "description": "Painel web para o NVR caseiro (grava, retencao, ao vivo, start/stop). Node puro, sem dependencias.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true,
+  "license": "MIT"
+}

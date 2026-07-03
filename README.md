@@ -6,6 +6,10 @@ vídeo **HEVC/H.265** via RTSP local. Grava 24/7 no PC com **ffmpeg**, em segmen
 
 Sem dependências além do ffmpeg. Feito para **Windows** (Tarefas Agendadas).
 
+> **Painel web** (`web/`): há também um controlador via navegador — iniciar/parar
+> gravação, configurar retenção e pasta destino, adicionar câmeras e **ver ao vivo**.
+> Node.js puro (zero dependências npm). Veja [web/README.md](web/README.md).
+
 ## Como funciona
 
 - Um **supervisor** (`record_camera.cmd`) mantém exatamente **um** `ffmpeg` por câmera,

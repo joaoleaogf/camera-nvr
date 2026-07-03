@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NVR · Painel de Câmeras</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📹</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- login -->
+<div id="login" class="login hidden">
+  <form id="loginForm" class="card">
+    <h1>📹 NVR</h1>
+    <p class="muted">Painel protegido por senha</p>
+    <input id="loginPass" type="password" placeholder="Senha" autocomplete="current-password">
+    <button type="submit">Entrar</button>
+    <p id="loginErr" class="err"></p>
+  </form>
+</div>
+
+<!-- app -->
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">📹 <b>NVR</b> <span class="muted">painel de câmeras</span></div>
+    <div class="hdr-actions">
+      <span id="recState" class="pill">—</span>
+      <button id="btnStart" class="ok">▶ Iniciar sync</button>
+      <button id="btnStop" class="danger">■ Parar sync</button>
+      <button id="btnLogout" class="ghost hidden">Sair</button>
+    </div>
+  </header>
+
+  <section class="stats" id="stats"></section>
+
+  <main>
+    <div class="col">
+      <h2>Câmeras</h2>
+      <div id="cameras" class="cam-grid"></div>
+      <button id="btnAddCam" class="ghost wide">+ Adicionar câmera</button>
+    </div>
+
+    <aside class="col side">
+      <h2>Configurações</h2>
+      <form id="settingsForm" class="card">
+        <label>Pasta destino
+          <input name="outBase" placeholder="C:\CameraGravacoes"></label>
+        <label>Retenção (dias)
+          <input name="retentionDays" type="number" min="1" max="365"></label>
+        <label>Duração do segmento (min)
+          <input name="segmentMin" type="number" min="1" max="240"></label>
+        <label>ffmpeg.exe
+          <input name="ffmpeg" placeholder="C:\CameraGravacoes\bin\ffmpeg.exe"></label>
+        <label>Senha do painel (vazio = sem login)
+          <input name="password" type="password" placeholder="•••• (deixe em branco p/ manter)"></label>
+        <div class="row">
+          <button type="submit" class="ok">Salvar</button>
+          <button type="button" id="btnCleanup" class="ghost">Limpar antigos agora</button>
+        </div>
+      </form>
+
+      <h2>Registro</h2>
+      <div id="logs" class="logs"></div>
+    </aside>
+  </main>
+</div>
+
+<!-- modal camera -->
+<div id="camModal" class="modal hidden">
+  <form id="camForm" class="card">
+    <h3 id="camModalTitle">Câmera</h3>
+    <input type="hidden" name="id">
+    <label>Nome<input name="name" placeholder="Garagem" required></label>
+    <label>IP<input name="ip" placeholder="192.168.3.239" required></label>
+    <div class="row">
+      <label>Usuário<input name="user" placeholder="admin"></label>
+      <label>Senha<input name="pass" type="password" placeholder="(em branco = manter)"></label>
+    </div>
+    <div class="row">
+      <label>Stream gravação
+        <select name="recordStream"><option value="1">SD (menor)</option><option value="0">HD (principal)</option></select></label>
+      <label>Stream ao vivo
+        <select name="liveStream"><option value="1">SD (menor)</option><option value="0">HD (principal)</option></select></label>
+    </div>
+    <div class="row">
+      <button type="submit" class="ok">Salvar</button>
+      <button type="button" class="ghost" data-close>Cancelar</button>
+      <button type="button" id="btnDelCam" class="danger hidden">Excluir</button>
+    </div>
+  </form>
+</div>
+
+<!-- modal ao vivo -->
+<div id="liveModal" class="modal hidden">
+  <div class="card live-card">
+    <div class="row between">
+      <h3 id="liveTitle">Ao vivo</h3>
+      <button type="button" class="ghost" data-close-live>Fechar</button>
+    </div>
+    <video id="liveVideo" controls autoplay muted playsinline></video>
+    <p class="muted small">Sub-stream H.264 (latência ~2–4s). O ffmpeg de transcodificação para sozinho ao fechar.</p>
+  </div>
+</div>
+
+<script src="/vendor/hls.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

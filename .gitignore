@@ -1,5 +1,7 @@
 # Segredos (senha das cameras) - NUNCA versionar
 config.cmd
+web/nvr.config.json
+web/nvr.config.json.tmp
 
 # Binarios do ffmpeg (instale via winget)
 bin/

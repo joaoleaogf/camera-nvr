@@ -1,0 +1,75 @@
+:root{
+  --bg:#0e1116; --panel:#171b22; --panel2:#1e242e; --line:#2a313c;
+  --txt:#e6e9ef; --muted:#8b94a3; --accent:#3b82f6; --ok:#22c55e;
+  --danger:#ef4444; --warn:#f59e0b; --radius:12px;
+}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+.hidden{display:none!important}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.err{color:var(--danger);min-height:1.2em;margin:.4em 0 0}
+button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:.55em 1em;background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
+button:hover{filter:brightness(1.15)}
+button.ok{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{background:transparent;border-color:var(--danger);color:var(--danger)}
+button.danger:hover{background:var(--danger);color:#fff}
+button.ghost{background:transparent}
+button.wide{width:100%;margin-top:.6em;border-style:dashed}
+input,select{font:inherit;width:100%;padding:.5em .6em;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:8px}
+label{display:flex;flex-direction:column;gap:.3em;font-size:13px;color:var(--muted);flex:1}
+label input,label select{color:var(--txt)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:1.1em;display:flex;flex-direction:column;gap:.8em}
+.row{display:flex;gap:.7em}
+.row.between{justify-content:space-between;align-items:center}
+.pill{padding:.3em .7em;border-radius:999px;font-size:13px;border:1px solid var(--line);background:var(--panel2)}
+.pill.on{background:rgba(34,197,94,.15);color:var(--ok);border-color:var(--ok)}
+.pill.off{background:rgba(239,68,68,.12);color:var(--danger);border-color:var(--danger)}
+
+/* login */
+.login{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg)}
+.login .card{width:min(340px,90vw);text-align:center}
+.login h1{margin:.2em 0}
+
+/* header */
+header{display:flex;align-items:center;justify-content:space-between;gap:1em;
+  padding:.8em 1.2em;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap;position:sticky;top:0;z-index:5}
+.brand{font-size:18px}
+.hdr-actions{display:flex;gap:.5em;align-items:center;flex-wrap:wrap}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.8em;padding:1.2em}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:.9em 1em}
+.stat .k{font-size:12px;color:var(--muted)}
+.stat .v{font-size:22px;font-weight:600;margin-top:.15em}
+.bar{height:6px;border-radius:4px;background:var(--panel2);margin-top:.5em;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--accent)}
+
+/* main */
+main{display:grid;grid-template-columns:1fr 380px;gap:1.2em;padding:0 1.2em 2em;align-items:start}
+h2{font-size:15px;margin:.4em 0 .7em;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.cam-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:1em}
+.cam{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
+.cam .thumb{aspect-ratio:16/9;background:#000;display:grid;place-items:center;color:var(--muted);font-size:13px}
+.cam .body{padding:.8em;display:flex;flex-direction:column;gap:.35em}
+.cam .name{font-weight:600}
+.cam .meta{font-size:12px;color:var(--muted)}
+.cam .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:.4em;vertical-align:middle}
+.dot.rec{background:var(--ok);box-shadow:0 0 0 3px rgba(34,197,94,.2)}
+.dot.down{background:var(--danger)}
+.cam .actions{display:flex;gap:.4em;margin-top:.4em}
+.cam .actions button{flex:1;padding:.4em}
+
+/* logs */
+.logs{background:#0a0d12;border:1px solid var(--line);border-radius:var(--radius);padding:.7em;height:230px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5}
+.logs .l{white-space:pre-wrap;word-break:break-word}
+.logs .t{color:var(--muted)}
+.logs .tag{color:var(--accent)}
+
+/* modais */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:20;padding:1em}
+.modal .card{width:min(460px,95vw)}
+.live-card{width:min(880px,95vw)}
+.live-card video{width:100%;border-radius:8px;background:#000;aspect-ratio:16/9}
+
+@media(max-width:860px){ main{grid-template-columns:1fr} .side{order:-1} }
