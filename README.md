@@ -62,6 +62,15 @@ Pronto. As gravações aparecem em `%OUT_BASE%\<nome_da_camera>\`.
   `stream=0` = HD (principal) · `stream=1` = SD (sub, menor).
 - Para achar as câmeras na rede, procure a porta **554** aberta nos IPs da sua LAN.
 
+### Câmeras Yoosee (só pelo painel web)
+
+- Ative o **NVR** da câmera no app Yoosee e defina a senha. Usuário: `admin`.
+- URL: `rtsp://admin:SENHA@IP:554/onvif1` (HD) · `/onvif2` (SD).
+- Só aceitam RTSP via **UDP** (em TCP respondem `Nonmatching transport`).
+- No painel, escolha **Modelo: Yoosee** ao adicionar a câmera.
+- O mesmo modo NVR/ONVIF também dá o **controle de movimento** (PTZ por ONVIF).
+  Luz, volume e microfone só existem nas Xiongmai.
+
 ## Ver ao vivo
 
 ```cmd

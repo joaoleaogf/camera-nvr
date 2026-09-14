@@ -36,7 +36,10 @@
 
   <main>
     <div class="col">
-      <h2>Câmeras</h2>
+      <div class="col-head">
+        <h2>Câmeras</h2>
+        <button id="btnLiveAll" class="ghost small-btn">▶ Ver todas ao vivo</button>
+      </div>
       <div id="cameras" class="cam-grid"></div>
       <button id="btnAddCam" class="ghost wide">+ Adicionar câmera</button>
     </div>
@@ -73,6 +76,8 @@
     <input type="hidden" name="id">
     <label>Nome<input name="name" placeholder="Garagem" required></label>
     <label>IP<input name="ip" placeholder="192.168.3.239" required></label>
+    <label>Modelo
+      <select name="model"><option value="xiongmai">Xiongmai / iCSee</option><option value="yoosee">Yoosee</option></select></label>
     <div class="row">
       <label>Usuário<input name="user" placeholder="admin"></label>
       <label>Senha<input name="pass" type="password" placeholder="(em branco = manter)"></label>
@@ -84,6 +89,10 @@
         <select name="liveStream"><option value="1">SD (menor)</option><option value="0">HD (principal)</option></select></label>
     </div>
     <div class="row">
+      <label class="check"><input type="checkbox" name="invertPan"> Inverter esquerda/direita</label>
+      <label class="check"><input type="checkbox" name="invertTilt"> Inverter cima/baixo</label>
+    </div>
+    <div class="row">
       <button type="submit" class="ok">Salvar</button>
       <button type="button" class="ghost" data-close>Cancelar</button>
       <button type="button" id="btnDelCam" class="danger hidden">Excluir</button>
@@ -91,16 +100,21 @@
   </form>
 </div>
 
-<!-- modal ao vivo -->
-<div id="liveModal" class="modal hidden">
-  <div class="card live-card">
-    <div class="row between">
-      <h3 id="liveTitle">Ao vivo</h3>
-      <button type="button" class="ghost" data-close-live>Fechar</button>
+<!-- player ao vivo: mini (flutuante) ou teatro (tela toda), 1..4 câmeras lado a lado -->
+<div id="player" class="player hidden" data-mode="theater" data-n="0">
+  <div class="pbar" id="pbar">
+    <div class="pbar-side">
+      <span class="live-dot"></span><b>Ao vivo</b>
+      <div id="pchips" class="chips"></div>
     </div>
-    <video id="liveVideo" controls autoplay muted playsinline></video>
-    <p class="muted small">Sub-stream H.264 (latência ~2–4s). O ffmpeg de transcodificação para sozinho ao fechar.</p>
+    <div class="pbar-side">
+      <button id="btnFill" class="ghost icon" title="Preencher a tela (corta as bordas) — tecla P">Preencher</button>
+      <button id="btnMode" class="ghost icon" title="Alternar teatro / mini (T)">Mini</button>
+      <button id="btnFull" class="ghost icon" title="Tela cheia (F)">⛶</button>
+      <button id="btnPlayerClose" class="ghost icon danger-h" title="Fechar (Esc)">✕</button>
+    </div>
   </div>
+  <div id="playerGrid" class="pgrid"></div>
 </div>
 
 <script src="/vendor/hls.min.js"></script>

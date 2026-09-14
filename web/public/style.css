@@ -22,6 +22,8 @@ label input,label select{color:var(--txt)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:1.1em;display:flex;flex-direction:column;gap:.8em}
 .row{display:flex;gap:.7em}
 .row.between{justify-content:space-between;align-items:center}
+label.check{flex-direction:row;align-items:center;gap:.5em}
+label.check input{width:auto;flex:none}
 .pill{padding:.3em .7em;border-radius:999px;font-size:13px;border:1px solid var(--line);background:var(--panel2)}
 .pill.on{background:rgba(34,197,94,.15);color:var(--ok);border-color:var(--ok)}
 .pill.off{background:rgba(239,68,68,.12);color:var(--danger);border-color:var(--danger)}
@@ -69,7 +71,75 @@ h2{font-size:15px;margin:.4em 0 .7em;color:var(--muted);text-transform:uppercase
 /* modais */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:20;padding:1em}
 .modal .card{width:min(460px,95vw)}
-.live-card{width:min(880px,95vw)}
-.live-card video{width:100%;border-radius:8px;background:#000;aspect-ratio:16/9}
 
-@media(max-width:860px){ main{grid-template-columns:1fr} .side{order:-1} }
+/* ---- player ao vivo (mini / teatro) ---------------------------------------- */
+.col-head{display:flex;align-items:center;justify-content:space-between;gap:.6em}
+.small-btn{font-size:13px;padding:.35em .8em}
+.cam.live-on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+
+.player{position:fixed;z-index:40;background:#0b0e13;border:1px solid var(--line);
+  display:flex;flex-direction:column;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.6)}
+.player.mini{right:18px;bottom:18px;width:min(460px,94vw);border-radius:var(--radius);resize:both;min-width:280px;min-height:200px;max-width:96vw;max-height:90vh}
+.player.mini[data-n="2"]{width:min(720px,94vw)}
+.player.mini[data-n="3"],.player.mini[data-n="4"]{width:min(760px,94vw)}
+.player.theater{inset:0;border:0;border-radius:0;background:rgba(6,8,12,.98)}
+.player.dragging{opacity:.92;user-select:none}
+
+.pbar{display:flex;align-items:center;justify-content:space-between;gap:.8em;padding:.45em .6em;
+  background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.player.mini .pbar{cursor:move}
+.pbar-side{display:flex;align-items:center;gap:.45em;flex-wrap:wrap}
+.pbar b{font-size:14px}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 3px rgba(239,68,68,.2);
+  animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+button.icon{padding:.3em .6em;font-size:13px;line-height:1.4}
+button.icon.on{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger-h:hover{background:var(--danger);border-color:var(--danger);color:#fff;filter:none}
+
+.chips{display:flex;gap:.35em;flex-wrap:wrap;margin-left:.4em}
+.chip{font:inherit;font-size:12px;padding:.25em .7em;border-radius:999px;cursor:pointer;
+  background:transparent;color:var(--muted);border:1px solid var(--line)}
+.chip.on{background:rgba(59,130,246,.16);border-color:var(--accent);color:var(--txt)}
+
+.pgrid{flex:1;min-height:0;display:grid;gap:6px;padding:6px;background:#000;
+  align-content:center;grid-auto-rows:minmax(0,1fr)}
+.pgrid[data-cols="1"]{grid-template-columns:1fr}
+.pgrid[data-cols="2"]{grid-template-columns:1fr 1fr}
+.player.mini .pgrid{padding:5px;gap:5px}
+
+/* a tile acompanha o 16:9 do vídeo: rótulo e botões colam na imagem,
+   não numa caixa preta gigante */
+.tile{position:relative;background:#000;border-radius:8px;overflow:hidden;min-height:0;min-width:0;
+  width:100%;aspect-ratio:16/9;height:auto;max-height:100%;align-self:center}
+.tile.hidden{display:none!important}
+.tile video{width:100%;height:100%;display:block;background:#000;object-fit:contain}
+/* modo preencher: usa toda a área disponível cortando as bordas do vídeo */
+.pgrid.fill .tile{aspect-ratio:auto;height:100%;max-height:none}
+.pgrid.fill .tile video{object-fit:cover}
+body.theater-lock{overflow:hidden}
+.tile-top{position:absolute;inset:0 0 auto 0;display:flex;align-items:center;justify-content:space-between;
+  gap:.5em;padding:.4em .5em;background:linear-gradient(rgba(0,0,0,.65),transparent);
+  opacity:0;transition:opacity .15s}
+.tile:hover .tile-top,.tile.busy .tile-top{opacity:1}
+.tile-name{font-size:12px;font-weight:600;text-shadow:0 1px 3px #000;display:flex;align-items:center;gap:.4em}
+.tile-btns{display:flex;gap:.3em}
+.tile-btns button{padding:.15em .5em;font-size:11px;background:rgba(15,19,26,.8)}
+.tile-btns button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tile-status{position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+  font-size:13px;color:var(--muted);background:rgba(0,0,0,.55);padding:1em;pointer-events:none}
+.tile-status.hidden{display:none!important}
+.tile-status[data-retry="1"]{pointer-events:auto}   /* só o "tentar de novo" é clicável */
+.tile-status.soft{background:transparent;align-content:start;justify-content:center;padding-top:2.6em}
+.tile-status.soft>div{background:rgba(10,13,18,.85);border:1px solid var(--line);color:var(--txt);
+  padding:.35em .8em;border-radius:999px;font-size:12px;display:flex;align-items:center;gap:.5em}
+.tile-status.soft .spin{margin:0;width:13px;height:13px}
+.spin{width:22px;height:22px;margin:0 auto .6em;border:2px solid var(--line);border-top-color:var(--accent);
+  border-radius:50%;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+@media(max-width:860px){
+  main{grid-template-columns:1fr} .side{order:-1}
+  .player.mini{left:8px;right:8px;bottom:8px;width:auto!important;resize:none}
+  .pgrid[data-cols="2"]{grid-template-columns:1fr}
+}

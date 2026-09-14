@@ -10,3 +10,6 @@ bin/
 recordings/
 *.mkv
 *.log
+
+# gerado pelo painel a partir do nvr.config.json (contem senhas)
+go2rtc.yaml
