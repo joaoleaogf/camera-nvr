@@ -61,16 +61,33 @@ function recordingsSummary(cfg) {
   return out;
 }
 
+// Instante em que a gravacao comecou, lido do nome (%Y-%m-%d_%H-%M-%S.mkv).
+function startOf(name) {
+  const m = /(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)-(\d\d)/.exec(name);
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
+}
+
 // Lista arquivos de uma camera (mais recentes primeiro).
+// startMs/durationMs situam cada arquivo na linha do tempo do painel. A duracao
+// vem do mtime (ultima escrita ~ fim da gravacao), que tambem cobre os arquivos
+// curtos de quando a camera cai no meio do segmento; o teto e o tamanho do
+// segmento, para o arquivo que ainda esta sendo gravado nao esticar demais.
 function listRecordings(cfg, camId, limit) {
   const cam = cfg.cameras.find(c => c.id === camId);
   if (!cam) return null;
   const dir = path.join(cfg.outBase, cam.id);
   let files = [];
   try { files = fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.mkv')); } catch (_) { return []; }
+  const maxMs = (Number(cfg.segmentSeconds) || 3600) * 1000 + 60000;
+  const now = Date.now();
   const items = files.map(f => {
     let st; try { st = fs.statSync(path.join(dir, f)); } catch (_) { return null; }
-    return { name: f, bytes: st.size, mtime: st.mtimeMs };
+    const startMs = startOf(f);
+    return {
+      name: f, bytes: st.size, mtime: st.mtimeMs, startMs,
+      durationMs: startMs ? Math.max(0, Math.min(st.mtimeMs - startMs, maxMs)) : null,
+      growing: now - st.mtimeMs < 3 * 60000
+    };
   }).filter(Boolean).sort((a, b) => b.mtime - a.mtime);
   return limit ? items.slice(0, limit) : items;
 }

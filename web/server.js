@@ -17,6 +17,7 @@ const storage = require('./lib/storage');
 const { Go2rtc, streamName, proxyHttp, proxyUpgrade } = require('./lib/go2rtc');
 const Controls = require('./lib/controls');
 const Playback = require('./lib/playback');
+const Thumbs = require('./lib/thumbs');
 const Tunnel = require('./lib/tunnel');
 const wsLib = require('./lib/ws');
 
@@ -36,15 +37,17 @@ const live = new LiveManager(getConfig, log);
 const go2rtc = new Go2rtc(getConfig, log);
 const controls = new Controls(getConfig, log);
 const playback = new Playback(getConfig, log);
+const thumbs = new Thumbs(getConfig, log);
 const tunnel = new Tunnel(getConfig, log);
 
 if (cfg.recordOnStart) recorder.start();
 go2rtc.start();
 tunnel.start();
 
-// retencao: roda no boot e depois a cada 6h
-storage.cleanup(cfg, log);
-setInterval(() => storage.cleanup(getConfig(), log), 6 * 3600 * 1000).unref();
+// retencao: roda no boot e depois a cada 6h (e leva as miniaturas orfas)
+const sweep = () => { storage.cleanup(getConfig(), log); thumbs.prune(getConfig()); };
+sweep();
+setInterval(sweep, 6 * 3600 * 1000).unref();
 
 // Suspender/hibernar o PC congela tudo: ao voltar, os sockets RTSP ja morreram
 // mas o ffmpeg e o go2rtc nao percebem e ficam sem gravar. O salto do relogio
@@ -94,7 +97,7 @@ function mediaTokenValid(token) {
 }
 // So estas rotas GET aceitam o token de midia.
 function isMediaRoute(parts) {
-  return (parts[1] === 'recordings' && parts[2] && (parts[3] === 'play' || parts[3] === 'download')) ||
+  return (parts[1] === 'recordings' && parts[2] && (parts[3] === 'play' || parts[3] === 'download' || parts[3] === 'thumb')) ||
     (parts[1] === 'cameras' && parts[2] && (parts[3] === 'snapshot' || parts[3] === 'hls'));
 }
 
@@ -329,10 +332,24 @@ async function handleApi(req, res, parts, query) {
   }
 
   if (parts[1] === 'cleanup' && method === 'POST') {
-    const r = storage.cleanup(cfg, log); return json(res, 200, { ok: true, ...r });
+    const r = storage.cleanup(cfg, log); thumbs.prune(cfg); return json(res, 200, { ok: true, ...r });
   }
 
   if (parts[1] === 'recordings' && parts[2] && method === 'GET') {
+    // /api/recordings/:id/thumb/:arquivo/:segundos -> um quadro JPEG para a barra
+    // de tempo. Guardado em disco e imutavel: o navegador pode cachear de vez.
+    if (parts[3] === 'thumb' && parts[4] && parts[5]) {
+      let fp;
+      try { fp = await thumbs.get(parts[2], parts[4], parts[5]); }
+      catch (e) { res.writeHead(e.status || 500, { 'Retry-After': '2' }); return res.end(); }
+      if (!fp) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('sem quadro'); }
+      return fs.readFile(fp, (err, data) => {
+        if (err) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('sem quadro'); }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': data.length,
+          'Cache-Control': 'private, max-age=31536000, immutable' });
+        res.end(data);
+      });
+    }
     // /api/recordings/:id/play/:arquivo/:inicio/(index.m3u8|segN.ts) -> HLS H.264.
     // O inicio vai no caminho para os .ts do playlist caírem na mesma sessao.
     if (parts[3] === 'play' && parts[4] && parts[5] && parts[6]) {
@@ -443,7 +460,7 @@ server.listen(cfg.port, () => {
 
 function shutdown() {
   log('http', 'encerrando...');
-  recorder.stop(); live.stopAll(); go2rtc.stop(); controls.closeAll(); playback.stopAll(); tunnel.stop();
+  recorder.stop(); live.stopAll(); go2rtc.stop(); controls.closeAll(); playback.stopAll(); thumbs.stopAll(); tunnel.stop();
   process.exit(0);
 }
 process.on('SIGINT', shutdown);

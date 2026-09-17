@@ -9,6 +9,10 @@ Sem dependências além do ffmpeg. Feito para **Windows** (Tarefas Agendadas).
 > **Painel web** (`web/`): há também um controlador via navegador — iniciar/parar
 > gravação, configurar retenção e pasta destino, adicionar câmeras e **ver ao vivo**.
 > Node.js puro (zero dependências npm). Veja [web/README.md](web/README.md).
+>
+> **Painel remoto** (`painel/`): o mesmo servidor, visto de fora de casa — site
+> estático na Vercel pelo Cloudflare Tunnel, com ao vivo em tela cheia e uma linha
+> do tempo de quadros para navegar nas gravações. Veja [painel/README.md](painel/README.md).
 
 ## Como funciona
 

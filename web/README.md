@@ -133,9 +133,17 @@ invertidas**, as Yoosee não —; se a sua se comportar diferente, é só desmar
 - `GET /api/live/:id/:stream/stream.m3u8` — HLS ao vivo (`:stream` 0=HD, 1=SD;
   omitir usa o `liveStream` da câmera)
 - `POST /api/cleanup` — aplica a retenção agora
-- `GET /api/recordings/:id` · `GET /api/recordings/:id/download?file=...`
+- `GET /api/recordings/:id` — lista os arquivos com `startMs` (lido do nome) e
+  `durationMs` (pelo mtime, limitado ao tamanho do segmento): é o que situa cada
+  gravação na linha do tempo do painel
+- `GET /api/recordings/:id/download?file=...`
 - `GET /api/recordings/:id/play/:arquivo/:inicio/index.m3u8` — assiste a gravação: HLS H.264
   convertido sob demanda (GPU se `liveHardware: "cuda"`) a partir de `:inicio` segundos
+- `GET /api/recordings/:id/thumb/:arquivo/:segundos` — um quadro JPEG (342x192) daquele
+  instante, para a tira de quadros da linha do tempo. Fica guardado em
+  `<pasta destino>\.thumbs\<camera>\<arquivo>\<segundos>.jpg` e a retenção apaga junto
+  com a gravação. No máximo 2 `ffmpeg` por vez; com a fila cheia responde `503` e o
+  painel pede de novo
 - `GET /api/cameras/:id/snapshot?stream=0|1` — foto atual
 - `GET /api/cameras/:id/controls` — o que a câmera suporta + luz e volume atuais
   (luz/volume só nas Xiongmai)
