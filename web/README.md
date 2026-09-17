@@ -128,17 +128,20 @@ invertidas**, as Yoosee não —; se a sua se comportar diferente, é só desmar
 
 - `GET /api/state` — config, status de gravação, disco, resumo das gravações, logs
 - `POST /api/sync/start` · `POST /api/sync/stop`
-- `POST /api/settings` — retenção, pasta, segmento, ffmpeg, senha
+- `POST /api/settings` — retenção, espaço livre mínimo, pasta, segmento, ffmpeg, senha
 - `POST /api/cameras` · `DELETE /api/cameras/:id`
 - `GET /api/live/:id/:stream/stream.m3u8` — HLS ao vivo (`:stream` 0=HD, 1=SD;
   omitir usa o `liveStream` da câmera)
-- `POST /api/cleanup` — aplica a retenção agora
+- `POST /api/cleanup` — aplica a retenção agora (idade + espaço) e limpa as miniaturas
 - `GET /api/recordings/:id` — lista os arquivos com `startMs` (lido do nome) e
   `durationMs` (pelo mtime, limitado ao tamanho do segmento): é o que situa cada
   gravação na linha do tempo do painel
 - `GET /api/recordings/:id/download?file=...`
 - `GET /api/recordings/:id/play/:arquivo/:inicio/index.m3u8` — assiste a gravação: HLS H.264
-  convertido sob demanda (GPU se `liveHardware: "cuda"`) a partir de `:inicio` segundos
+  convertido sob demanda (GPU se `liveHardware: "cuda"`) a partir de `:inicio` segundos.
+  A conversão é limitada a 4× tempo real (`-readrate`), com os primeiros 15 s sem freio
+  para o playlist sair na hora: sem isso o ffmpeg convertia o resto do arquivo inteiro
+  na frente do player — 73× tempo real, 463 MB de `.ts` em 25 s para assistir 10 s
 - `GET /api/recordings/:id/thumb/:arquivo/:segundos` — um quadro JPEG (342x192) daquele
   instante, para a tira de quadros da linha do tempo. Fica guardado em
   `<pasta destino>\.thumbs\<camera>\<arquivo>\<segundos>.jpg` e a retenção apaga junto
@@ -156,6 +159,27 @@ O ao vivo com áudio usa o **go2rtc** (`C:\CameraGravacoes\bin\go2rtc.exe`), ini
 servidor com um `go2rtc.yaml` gerado a partir do `nvr.config.json` (fica fora do git). A API do
 go2rtc escuta só em `127.0.0.1`; o acesso passa pelo login do painel. WebSockets só são aceitos da
 mesma origem ou das origens em `allowedOrigins`.
+
+## Retenção e espaço em disco
+
+Duas travas, e vale a que apertar primeiro:
+
+- **Idade**: apaga `.mkv` com mais de `retentionDays` dias (padrão 7).
+- **Espaço** (`minFreeGB`, padrão 15): se o volume ficar com menos que isso livre,
+  apaga as gravações **mais antigas de qualquer câmera** até folgar. A retenção por
+  dias sozinha não protege de disco cheio — aqui, 3 câmeras a ~285 MB/h pedem ~48 GB
+  para 7 dias — e quando o volume enche o ffmpeg simplesmente para de gravar. Perder
+  a ponta velha do histórico custa menos que ficar sem gravar. O segmento que está
+  sendo gravado nunca é apagado, e se o espaço livre não puder ser lido a guarda
+  **não age** (um "0 livre" vindo de erro apagaria gravação boa). `0` desliga.
+
+O espaço livre vem do `fs.statfs` (~2 ms). O PowerShell que fazia isso levava ~620 ms
+e nascia um processo por consulta — e o painel consulta a cada 30 s, por aba aberta;
+ele ficou só como reserva para Node < 18.15.
+
+O cache de miniaturas tem teto em `thumbCacheMB` (padrão 512): acima dele caem as
+menos recentes. Navegar no zoom de 15 s gera 240 quadros por hora de gravação, então
+o caso comum é de poucos MB, mas o teto evita a surpresa.
 
 ## Se a gravação parar sozinha
 

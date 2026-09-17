@@ -68,7 +68,9 @@ function renderStats() {
   ];
   if (disk) {
     const pct = Math.round(disk.used / disk.total * 100);
-    cards.push({ k: `Disco ${disk.drive}`, v: fmtBytes(disk.free) + ' livre', bar: pct });
+    const apertado = state.config.minFreeGB > 0 && disk.free < state.config.minFreeGB * 1.5e9;
+    cards.push({ k: `Disco ${disk.drive}`, v: fmtBytes(disk.free) + ' livre', bar: pct,
+      sub: apertado ? `no limite de ${state.config.minFreeGB} GB: apagando os mais antigos` : undefined });
   }
   $('#stats').innerHTML = cards.map(c => `
     <div class="stat"><div class="k">${c.k}</div><div class="v">${c.v}</div>
@@ -110,6 +112,7 @@ function fillSettings() {
   const c = state.config, f = $('#settingsForm');
   f.outBase.value = c.outBase;
   f.retentionDays.value = c.retentionDays;
+  f.minFreeGB.value = c.minFreeGB;
   f.segmentMin.value = Math.round(c.segmentSeconds / 60);
   f.ffmpeg.value = c.ffmpeg;
   f.password.value = '';
@@ -124,6 +127,7 @@ $('#settingsForm').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
   const body = { outBase: f.outBase.value, retentionDays: +f.retentionDays.value,
+    minFreeGB: +f.minFreeGB.value,
     segmentSeconds: (+f.segmentMin.value) * 60, ffmpeg: f.ffmpeg.value };
   if (f.password.value) body.password = f.password.value;
   await api('settings', { method: 'POST', body: JSON.stringify(body) });

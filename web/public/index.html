@@ -51,6 +51,9 @@
           <input name="outBase" placeholder="C:\CameraGravacoes"></label>
         <label>Retenção (dias)
           <input name="retentionDays" type="number" min="1" max="365"></label>
+        <label>Espaço livre mínimo (GB)
+          <input name="minFreeGB" type="number" min="0" max="10000" step="1">
+          <small class="small">Abaixo disso a retenção apaga as gravações mais antigas antes do prazo, para a gravação não parar por disco cheio. 0 desliga.</small></label>
         <label>Duração do segmento (min)
           <input name="segmentMin" type="number" min="1" max="240"></label>
         <label>ffmpeg.exe

@@ -21,6 +21,8 @@ const DEFAULTS = {
   tunnelConfig: 'C:\\CameraGravacoes\\cloudflared\\config.yml', // tunel so sobe se existir
   allowedOrigins: [],    // origens extras aceitas em WebSocket (ex.: o painel na Vercel)
   retentionDays: 7,
+  minFreeGB: 15,         // abaixo disto a retencao apaga as gravacoes mais antigas
+  thumbCacheMB: 512,     // teto do cache de miniaturas das gravacoes
   segmentSeconds: 3600,
   port: 8080,
   password: '',          // vazio = sem login

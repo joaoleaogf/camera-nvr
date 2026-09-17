@@ -273,7 +273,12 @@ async function start() {
   clearInterval(state.thumbTimer);
   state.thumbTimer = setInterval(refreshRail, 20000);
   clearInterval(state.stateTimer);
-  state.stateTimer = setInterval(() => api('state').then(renderStatus).catch(() => {}), 30000);
+  state.stateTimer = setInterval(pollStatus, 30000);
+}
+
+function pollStatus() {
+  if (document.hidden) return; // com a aba escondida ninguem le o aviso
+  api('state').then(renderStatus).catch(() => {});
 }
 
 function renderStatus(st) {
@@ -319,7 +324,10 @@ function idleLocked() {
   return state.tab !== 'live' || !$('#ptzPanel').hidden || !$('#setPanel').hidden || !!talk.ctx;
 }
 function idlePoke() {
+  // a classe sai antes do refresh: refreshRail desiste se o HUD ainda estiver escondido
+  const voltou = hud.classList.contains('idle');
   hud.classList.remove('idle');
+  if (voltou) refreshRail(true); // estavam paradas: atualiza agora
   clearTimeout(idleTimer);
   if (idleLocked()) return;
   idleTimer = setTimeout(() => { if (!idleLocked()) hud.classList.add('idle'); }, 6000);
@@ -380,7 +388,9 @@ function renderRail() {
 }
 
 async function refreshRail(all = false) {
-  if (state.tab !== 'live' || document.hidden) return;
+  // Cada foto acorda o RTSP da camera no PC e gasta dados do celular: so renova
+  // se alguem estiver de fato olhando o trilho.
+  if (state.tab !== 'live' || document.hidden || hud.classList.contains('idle')) return;
   for (const b of $('#camRail').children) {
     if (!all && b.dataset.cam === state.selected) continue; // a selecionada ja esta ao vivo
     try { b.querySelector('img').src = `${await mediaUrl(`cameras/${b.dataset.cam}/snapshot?stream=1`)}&_=${Date.now()}`; } catch (_) {}
@@ -595,7 +605,7 @@ function dayLabel(ms) {
 const thumbQueue = {
   pending: new Map(), // cell -> { cam, file, sec }
   running: 0,
-  max: 3,
+  max: 4,   // o servidor aceita 4 ao mesmo tempo
   push(cell, job) { this.pending.set(cell, job); this.pump(); },
   drop(cell) { this.pending.delete(cell); },
   pump() {
@@ -1054,8 +1064,9 @@ $('#btnZoomOut').addEventListener('click', () => tl.setZoom(tl.zoom - 1));
 setInterval(() => { if (state.tab === 'rec' && !document.hidden && !tl.dragging) loadRecordings(); }, 60000);
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { talk.stop(); talkState('idle'); }
-  else if (state.tab === 'live') refreshRail(true);
+  if (document.hidden) { talk.stop(); talkState('idle'); return; }
+  pollStatus();
+  if (state.tab === 'live') refreshRail(true);
 });
 
 start();

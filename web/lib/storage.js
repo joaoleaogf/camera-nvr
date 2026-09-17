@@ -4,8 +4,15 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+// Retencao: por idade e, se o disco apertar, pelos mais antigos.
+async function cleanup(cfg, log) {
+  const age = removeByAge(cfg, log);
+  const space = await removeForSpace(cfg, log);
+  return { removed: age.removed + space.removed, freed: age.freed + space.freed };
+}
+
 // Apaga .mkv mais antigos que retentionDays em cada pasta de camera.
-function cleanup(cfg, log) {
+function removeByAge(cfg, log) {
   const days = Number(cfg.retentionDays) || 7;
   const cutoff = Date.now() - days * 86400000;
   let removed = 0, freed = 0;
@@ -26,10 +33,76 @@ function cleanup(cfg, log) {
   return { removed, freed };
 }
 
-// Uso de disco do volume que contem outBase (via PowerShell/WMIC no Windows).
+// Guarda de espaco. A retencao por dias sozinha nao protege de disco cheio: com
+// 3 cameras a ~285 MB/h, 7 dias pedem ~48 GB, e quando o volume enche o ffmpeg
+// simplesmente para de gravar. Abaixo de minFreeGB vai apagando a gravacao mais
+// antiga (de qualquer camera) ate folgar: perder a ponta velha do historico
+// custa menos que ficar sem gravar.
+function removeForSpace(cfg, log) {
+  const minFree = Math.max(0, Number(cfg.minFreeGB) || 0) * 1e9;
+  if (!minFree) return Promise.resolve({ removed: 0, freed: 0 });
+  return diskUsage(cfg).then((disk) => {
+    // Sem uma leitura confiavel do disco a guarda nao age: um "0 livre" vindo de
+    // erro apagaria gravacao boa. Fica o aviso no log.
+    if (!disk || !disk.total) {
+      if (log) log('cleanup', 'nao consegui ler o espaco livre: guarda de disco nao aplicada');
+      return { removed: 0, freed: 0 };
+    }
+    if (disk.free >= minFree) return { removed: 0, freed: 0 };
+    // O segmento que esta sendo gravado agora nao entra: apagar o arquivo aberto
+    // derrubaria a gravacao.
+    const now = Date.now();
+    const all = [];
+    for (const cam of cfg.cameras) {
+      const dir = path.join(cfg.outBase, cam.id);
+      let files = [];
+      try { files = fs.readdirSync(dir); } catch (_) { continue; }
+      for (const f of files) {
+        if (!f.toLowerCase().endsWith('.mkv')) continue;
+        const fp = path.join(dir, f);
+        try {
+          const st = fs.statSync(fp);
+          if (now - st.mtimeMs < 5 * 60000) continue;
+          all.push({ fp, size: st.size, mtime: st.mtimeMs });
+        } catch (_) {}
+      }
+    }
+    all.sort((a, b) => a.mtime - b.mtime);
+    let free = disk.free, removed = 0, freed = 0;
+    for (const f of all) {
+      if (free >= minFree) break;
+      try { fs.unlinkSync(f.fp); } catch (_) { continue; }
+      free += f.size; freed += f.size; removed++;
+    }
+    if (log) {
+      const de = `${(disk.free / 1e9).toFixed(1)} GB livres, minimo ${(minFree / 1e9).toFixed(0)} GB`;
+      if (removed) log('cleanup', `disco apertado (${de}): apagadas ${removed} gravacoes mais antigas, ${(freed / 1e9).toFixed(1)} GB`);
+      else log('cleanup', `disco apertado (${de}) e nao havia gravacao antiga para apagar`);
+      if (free < minFree) log('cleanup', `ainda faltam ${((minFree - free) / 1e9).toFixed(1)} GB: libere espaco ou reduza a retencao`);
+    }
+    return { removed, freed };
+  });
+}
+
+// Espaco livre do volume que contem outBase. O fs.statfs responde em ~2 ms; o
+// PowerShell que fazia este trabalho levava ~620 ms e nascia um processo a cada
+// consulta -- e o painel consulta a cada 30 s, por aba aberta. Fica de reserva
+// para Node < 18.15 (statfs) e para volume que nao responda.
 function diskUsage(cfg) {
+  const drive = (path.parse(cfg.outBase).root || 'C:\\').replace(/\\$/, '');
+  if (!fs.statfs) return diskUsageShell(drive);
   return new Promise((resolve) => {
-    const drive = (path.parse(cfg.outBase).root || 'C:\\').replace(/\\$/, '');
+    fs.statfs(cfg.outBase, (err, st) => {
+      const total = st && st.blocks * st.bsize;
+      if (err || !total) return resolve(diskUsageShell(drive));
+      const free = st.bavail * st.bsize;
+      resolve({ drive, free, used: total - free, total });
+    });
+  });
+}
+
+function diskUsageShell(drive) {
+  return new Promise((resolve) => {
     const ps = `$d=Get-PSDrive -Name '${drive[0]}'; ` +
       `[pscustomobject]@{free=$d.Free;used=$d.Used} | ConvertTo-Json -Compress`;
     execFile('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true },
@@ -38,6 +111,8 @@ function diskUsage(cfg) {
         try {
           const o = JSON.parse(stdout);
           const free = Number(o.free), used = Number(o.used);
+          // drive inexistente devolve null nos dois campos: e falha, nao disco cheio
+          if (!Number.isFinite(free) || !Number.isFinite(used) || free + used <= 0) return resolve(null);
           resolve({ drive, free, used, total: free + used });
         } catch (_) { resolve(null); }
       });

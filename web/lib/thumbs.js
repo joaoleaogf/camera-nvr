@@ -6,10 +6,11 @@
 // salto + um quadro decodificado, barato, mas 20 de uma vez travariam o PC.
 const { spawn } = require('child_process');
 const fs = require('fs');
+const fsp = require('fs/promises');
 const path = require('path');
 
 const HEIGHT = 192;      // 342x192 numa camera 16:9: nitido na tira e serve de previa
-const MAX_RUNNING = 2;    // ffmpeg simultaneos
+const MAX_RUNNING = 4;    // ffmpeg simultaneos (uma miniatura leva ~120 ms; o PC tem 12 nucleos)
 const MAX_WAITING = 24;   // fila: acima disso recusa (o painel pede de novo depois)
 const KILL_MS = 15000;    // arquivo corrompido/quadro inexistente: nao insiste
 
@@ -94,21 +95,50 @@ class Thumbs {
     });
   }
 
-  // Apaga as miniaturas de gravacoes que nao existem mais (chamado pela retencao).
-  prune(cfg) {
+  // Limpeza do cache, junto com a retencao: primeiro as miniaturas de gravacoes
+  // que nao existem mais, depois as menos recentes se passar de thumbCacheMB.
+  // O teto existe porque navegar no zoom de 15 s gera 240 quadros por hora de
+  // gravacao: o caso comum e uns poucos MB, mas o teto evita a surpresa.
+  // Tudo async de proposito: o cache pode ter milhares de arquivos e um
+  // readdir/stat sincrono nisso travaria o servidor, que no meio esta
+  // repassando video ao vivo.
+  async prune(cfg) {
     const base = path.join(cfg.outBase, '.thumbs');
     let cams = [];
-    try { cams = fs.readdirSync(base); } catch (_) { return; }
+    try { cams = await fsp.readdir(base); } catch (_) { return; }
+    const alive = [];  // { fp, size, mtime }
     for (const camId of cams) {
       const camDir = path.join(base, camId);
       const known = cfg.cameras.some(c => c.id === camId);
-      let files = [];
-      try { files = fs.readdirSync(camDir); } catch (_) { continue; }
-      for (const name of files) {
-        if (known && fs.existsSync(path.join(cfg.outBase, camId, name))) continue;
-        try { fs.rmSync(path.join(camDir, name), { recursive: true, force: true }); } catch (_) {}
+      let recs = [];
+      try { recs = await fsp.readdir(camDir); } catch (_) { continue; }
+      for (const name of recs) {
+        const dir = path.join(camDir, name);
+        const existe = await fsp.stat(path.join(cfg.outBase, camId, name)).then(() => true, () => false);
+        if (!known || !existe) {
+          try { await fsp.rm(dir, { recursive: true, force: true }); } catch (_) {}
+          continue;
+        }
+        let files = [];
+        try { files = await fsp.readdir(dir); } catch (_) { continue; }
+        await Promise.all(files.map(f => fsp.stat(path.join(dir, f))
+          .then(st => alive.push({ fp: path.join(dir, f), size: st.size, mtime: st.mtimeMs }))
+          .catch(() => {})));
       }
     }
+
+    const cap = Math.max(0, Number(cfg.thumbCacheMB) || 0) * 1e6;
+    let total = alive.reduce((n, f) => n + f.size, 0);
+    if (!cap || total <= cap) return;
+    alive.sort((a, b) => a.mtime - b.mtime);
+    const target = cap * 0.85;  // sobra folga para nao limpar a cada passada
+    let removed = 0;
+    for (const f of alive) {
+      if (total <= target) break;
+      try { await fsp.unlink(f.fp); } catch (_) { continue; }
+      total -= f.size; removed++;
+    }
+    this.log('thumb', `cache passou de ${(cap / 1e6).toFixed(0)} MB: apagadas ${removed} miniaturas menos recentes`);
   }
 
   stopAll() {

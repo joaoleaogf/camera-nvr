@@ -43,9 +43,16 @@ para, 400 ms depois, o painel pede a conversão daquele ponto; se o instante esc
 já está no vídeo carregado, ele apenas pula (`currentTime`) e não abre outra
 conversão. Com o vídeo tocando, o cursor anda junto.
 
-Duas filas evitam derrubar o PC: no navegador, 3 miniaturas por vez, sempre a mais
+Duas filas evitam derrubar o PC: no navegador, 4 miniaturas por vez, sempre a mais
 próxima do cursor primeiro (as células que saem da tela desistem do pedido); no
-servidor, 2 `ffmpeg` por vez e `503` quando a fila enche.
+servidor, 4 `ffmpeg` por vez (uma miniatura leva ~120 ms) e `503` quando a fila enche.
+
+## O que o painel evita pedir
+
+Cada foto do trilho de câmeras acorda o RTSP da câmera no PC e gasta dados do
+celular, e o `/api/state` faz o servidor olhar o disco. Então: as fotos param
+enquanto o HUD está escondido (ninguém olhando) ou a aba em segundo plano, e voltam
+no mesmo instante em que você mexe; o `/api/state` também para com a aba oculta.
 
 ## Detalhes que vão ao ar junto
 

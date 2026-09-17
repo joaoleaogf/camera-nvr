@@ -44,8 +44,11 @@ if (cfg.recordOnStart) recorder.start();
 go2rtc.start();
 tunnel.start();
 
-// retencao: roda no boot e depois a cada 6h (e leva as miniaturas orfas)
-const sweep = () => { storage.cleanup(getConfig(), log); thumbs.prune(getConfig()); };
+// retencao: roda no boot e depois a cada 6h. As miniaturas vao depois, para
+// encontrarem as gravacoes ja apagadas e sairem junto.
+const sweep = () => storage.cleanup(getConfig(), log)
+  .then(() => thumbs.prune(getConfig()))
+  .catch(e => log('err', `retencao: ${e.message}`));
 sweep();
 setInterval(sweep, 6 * 3600 * 1000).unref();
 
@@ -260,6 +263,8 @@ async function handleApi(req, res, parts, query) {
     if (b.outBase != null) cfg.outBase = String(b.outBase);
     if (b.ffmpeg != null) cfg.ffmpeg = String(b.ffmpeg);
     if (b.retentionDays != null) cfg.retentionDays = Math.max(1, Number(b.retentionDays) || 7);
+    if (b.minFreeGB != null) cfg.minFreeGB = Math.max(0, Number(b.minFreeGB) || 0);
+    if (b.thumbCacheMB != null) cfg.thumbCacheMB = Math.max(0, Number(b.thumbCacheMB) || 0);
     if (b.segmentSeconds != null) cfg.segmentSeconds = Math.max(60, Number(b.segmentSeconds) || 3600);
     if (b.port != null) cfg.port = Number(b.port) || 8080;
     if (b.password != null) { cfg.password = String(b.password); if (!cfg.password) sessions.clear(); }
@@ -332,7 +337,9 @@ async function handleApi(req, res, parts, query) {
   }
 
   if (parts[1] === 'cleanup' && method === 'POST') {
-    const r = storage.cleanup(cfg, log); thumbs.prune(cfg); return json(res, 200, { ok: true, ...r });
+    const r = await storage.cleanup(cfg, log);
+    await thumbs.prune(cfg);
+    return json(res, 200, { ok: true, ...r });
   }
 
   if (parts[1] === 'recordings' && parts[2] && method === 'GET') {
