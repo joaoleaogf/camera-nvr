@@ -231,7 +231,7 @@ class Talk {
 
 // ---- estado da tela -----------------------------------------------------------
 const state = { cameras: [], selected: null, quality: {}, controls: null, recCam: null,
-  thumbTimer: null, stateTimer: null, tab: 'live' };
+  thumbTimer: null, stateTimer: null, tab: 'live', warnedOldServer: false };
 const live = new LivePlayer($('#liveVideo'), stageMsg);
 const talk = new Talk();
 
@@ -575,6 +575,13 @@ function midnight(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d
 function gridFloor(ms, stepSec) {
   const base = midnight(ms), s = stepSec * 1000;
   return base + Math.floor((ms - base) / s) * s;
+}
+// Inicio pelo nome do arquivo (%Y-%m-%d_%H-%M-%S.mkv). A lista de arquivos nao
+// depende do startMs do servidor: assim ela serve tambem quando o PC de casa
+// ainda esta numa versao antiga, que e quando mais se precisa dela.
+function startOfName(name) {
+  const m = /(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)(?:-(\d\d))?/.exec(name || '');
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime() : null;
 }
 function dayLabel(ms) {
   const diff = Math.round((midnight(Date.now()) - midnight(ms)) / 86400000);
@@ -922,9 +929,15 @@ async function loadRecordings() {
     if (ex.status !== 401) { $('#tlEmpty').hidden = false; $('#tlEmpty').textContent = ex.message; tl.strip.hidden = true; }
     return;
   }
-  $('#tlEmpty').textContent = 'Ainda não há gravações desta câmera.';
+  // O painel (Vercel) e o servidor de casa sobem separados: se vierem gravacoes
+  // sem startMs, quem esta velho e o servidor - e o aviso tem de dizer isso, em
+  // vez de "nao ha gravacoes" com a lista cheia de arquivos ao lado.
+  $('#tlEmpty').textContent = items.length
+    ? 'O servidor de casa está numa versão antiga: reinicie o NVR para ver a linha do tempo. Os arquivos continuam na lista.'
+    : 'Ainda não há gravações desta câmera.';
   tl.setSegments(items);
   renderFiles(items);
+  if (items.length && !tl.segs.length && !state.warnedOldServer) { state.warnedOldServer = true; setFiles(true); }
 }
 
 function renderFiles(items) {
@@ -936,21 +949,23 @@ function renderFiles(items) {
   const nodes = [];
   let lastDay = '';
   for (const it of items) {
-    if (!it.startMs) continue;
-    const day = dayLabel(it.startMs);
+    const start = it.startMs || startOfName(it.name);
+    if (!start) continue;
+    const day = dayLabel(start);
     if (day !== lastDay) { nodes.push(Object.assign(document.createElement('h3'), { className: 'rec-day', textContent: day })); lastDay = day; }
     const row = document.createElement('div');
     row.className = 'rec-row';
     const time = Object.assign(document.createElement('button'), {
-      type: 'button', className: 'rec-time', textContent: hhmm(it.startMs), title: 'Ir para este ponto'
+      type: 'button', className: 'rec-time', textContent: hhmm(start), title: 'Ir para este ponto'
     });
-    time.addEventListener('click', () => { follow.on = true; tl.goTo(it.startMs + 1000); });
+    time.addEventListener('click', () => { follow.on = true; tl.goTo(start + 1000); });
     const meta = Object.assign(document.createElement('span'), { className: 'rec-meta', textContent: `${Math.round(it.bytes / 1e6)} MB` });
-    if (it.growing) meta.append(' ', Object.assign(document.createElement('span'), { className: 'now', textContent: 'gravando agora' }));
+    const growing = it.growing != null ? it.growing : Date.now() - it.mtime < 3 * 60e3;
+    if (growing) meta.append(' ', Object.assign(document.createElement('span'), { className: 'now', textContent: 'gravando agora' }));
     const down = document.createElement('button');
     down.type = 'button';
     down.className = 'ico';
-    down.setAttribute('aria-label', `Baixar gravação de ${hhmm(it.startMs)}`);
+    down.setAttribute('aria-label', `Baixar gravação de ${hhmm(start)}`);
     down.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5M5 19h14"/></svg>';
     down.addEventListener('click', async () => { location.href = await mediaUrl(`recordings/${state.recCam}/download?file=${encodeURIComponent(it.name)}`); });
     row.append(time, meta, down);
@@ -959,15 +974,12 @@ function renderFiles(items) {
   list.replaceChildren(...nodes);
 }
 
-$('#btnFiles').addEventListener('click', () => {
-  const open = $('#filesPanel').hidden;
+function setFiles(open) {
   $('#filesPanel').hidden = !open;
   $('#btnFiles').setAttribute('aria-pressed', String(open));
-});
-$('#btnFilesClose').addEventListener('click', () => {
-  $('#filesPanel').hidden = true;
-  $('#btnFiles').setAttribute('aria-pressed', 'false');
-});
+}
+$('#btnFiles').addEventListener('click', () => setFiles($('#filesPanel').hidden));
+$('#btnFilesClose').addEventListener('click', () => setFiles(false));
 
 // Toca a partir de um instante do dia: reaproveita a conversao aberta quando o
 // ponto ja esta no video carregado, senao abre outra no PC.
