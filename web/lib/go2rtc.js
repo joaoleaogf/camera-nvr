@@ -106,7 +106,9 @@ class Go2rtc {
     fs.writeFileSync(YAML_PATH, this.yaml);
     const proc = spawn(cfg.go2rtc, ['-config', YAML_PATH], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
-    this.log('live', `go2rtc iniciado pid=${proc.pid}`);
+    // sem pid = o spawn falhou (caminho errado do binario); o handler de 'error'
+    // explica o porque logo em seguida
+    this.log('live', proc.pid ? `go2rtc iniciado pid=${proc.pid}` : 'go2rtc nao subiu');
     const onOutput = (d) => String(d).split(/\r?\n/).forEach(line => {
       if (/\b(WRN|ERR|FTL)\b/.test(line)) this.log('go2rtc', mask(line).slice(0, 200));
     });
@@ -121,6 +123,30 @@ class Go2rtc {
     });
     proc.on('error', (e) => this.log('live', `erro go2rtc: ${e.message}`));
   }
+}
+
+// Um quadro JPEG da camera, como Buffer, para uso interno do servidor (o
+// detector). O go2rtc ja mantem a conexao RTSP viva, entao sai em ~100 ms sem
+// abrir ffmpeg nenhum -- bem mais barato que um snapshot pelo ffmpeg.
+function frame(streamName, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: API_PORT, method: 'GET',
+      path: `/api/frame.jpeg?src=${encodeURIComponent(streamName)}`,
+      timeout: timeoutMs
+    }, (r) => {
+      if (r.statusCode !== 200) { r.resume(); return reject(new Error(`go2rtc respondeu ${r.statusCode}`)); }
+      const partes = [];
+      r.on('data', d => partes.push(d));
+      r.on('end', () => {
+        const b = Buffer.concat(partes);
+        b.length ? resolve(b) : reject(new Error('quadro vazio'));
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('go2rtc demorou demais para o quadro')));
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 // Encaminha uma requisicao HTTP (ex.: frame.jpeg, stream.mp4) para a API local.
@@ -162,4 +188,4 @@ function proxyUpgrade(req, socket, head, pathAndQuery) {
   socket.on('close', () => up.destroy());
 }
 
-module.exports = { Go2rtc, buildYaml, streamName, proxyHttp, proxyUpgrade, YAML_PATH };
+module.exports = { Go2rtc, buildYaml, streamName, frame, proxyHttp, proxyUpgrade, YAML_PATH };

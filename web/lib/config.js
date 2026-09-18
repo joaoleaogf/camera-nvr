@@ -21,12 +21,31 @@ const DEFAULTS = {
   tunnelConfig: 'C:\\CameraGravacoes\\cloudflared\\config.yml', // tunel so sobe se existir
   allowedOrigins: [],    // origens extras aceitas em WebSocket (ex.: o painel na Vercel)
   retentionDays: 7,
+  minFreeGB: 15,         // abaixo disto a retencao apaga as gravacoes mais antigas
+  thumbCacheMB: 512,     // teto do cache de miniaturas das gravacoes
   segmentSeconds: 3600,
   port: 8080,
   password: '',          // vazio = sem login
   recordOnStart: true,   // comecar a gravar assim que o servidor sobe
+
+  // --- alertas -------------------------------------------------------------
+  eventRetentionDays: 30,  // eventos sao minusculos: duram mais que o video
+  yoloModel: 'C:\\CameraGravacoes\\bin\\yolo11n.onnx',
+  detectMinScore: 0.45,    // confianca minima para contar como pessoa
+  detectCooldownMs: 4000,  // intervalo minimo entre duas analises da mesma camera
+  detectIntervalSec: 3,    // de quanto em quanto tempo um quadro vai ao YOLO
+  presenceIntervalSec: 60, // de quanto em quanto tempo varrer a rede
+  presenceSubnet: '',      // vazio = descobre pela placa de rede
+  people: [],              // { id, name, macs: [] } -- quem mora na casa
+  notify: {                // o que vira aviso no celular
+    person: true, arrival: true, departure: false, tamper: true,
+    quiet: null,           // { from: '23:00', to: '07:00' } -- nao cala pessoa/sabotagem
+    contato: ''            // mailto: exigido pelo VAPID
+  },
+  vapid: null,             // chaves do Web Push, criadas sozinhas no primeiro uso
+
   cameras: []            // { id, name, ip, model, user, pass, recordStream, liveStream,
-                         //   invertPan, invertTilt }
+                         //   invertPan, invertTilt, detect, detectStream, zones }
 };
 
 function load() {
@@ -38,12 +57,15 @@ function load() {
   }
   const cfg = Object.assign({}, DEFAULTS, raw);
   cfg.cameras = (raw.cameras || []).map(normalizeCamera).filter(Boolean);
+  cfg.people = normalizePeople(raw.people);
+  cfg.notify = Object.assign({}, DEFAULTS.notify, raw.notify || {});
   return cfg;
 }
 
 function save(cfg) {
   const clean = Object.assign({}, DEFAULTS, cfg);
   clean.cameras = (cfg.cameras || []).map(normalizeCamera).filter(Boolean);
+  clean.people = normalizePeople(cfg.people);
   const tmp = CONFIG_PATH + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(clean, null, 2));
   fs.renameSync(tmp, CONFIG_PATH);
@@ -60,7 +82,9 @@ function normalizeCamera(c) {
   if (!c || !c.ip) return null;
   return {
     id: c.id || slug(c.name || c.ip),
-    name: c.name || c.ip,
+    // trim: um espaco sobrando no nome vaza para o chip, para a trilha de
+    // cameras e para o texto do alerta ("2 pessoas · Cozinha ")
+    name: String(c.name || c.ip).trim() || String(c.ip).trim(),
     ip: String(c.ip).trim(),
     model: MODELS[c.model] ? c.model : 'xiongmai',
     user: c.user || '',
@@ -70,7 +94,65 @@ function normalizeCamera(c) {
     // Sentido do D-pad. O padrao vem do modelo; da para corrigir camera a camera
     // (montagem de cabeca para baixo, imagem espelhada, firmware trocado...).
     invertPan: c.invertPan != null ? !!c.invertPan : ptzInvertOf(c).pan,
-    invertTilt: c.invertTilt != null ? !!c.invertTilt : ptzInvertOf(c).tilt
+    invertTilt: c.invertTilt != null ? !!c.invertTilt : ptzInvertOf(c).tilt,
+    // Deteccao: 'auto' usa o alarme da propria camera quando ela fala DVRIP e
+    // cai para o olho no video (scdet) quando nao fala.
+    detect: ['auto', 'alarm', 'motion', 'off'].includes(c.detect) ? c.detect : 'auto',
+    detectStream: c.detectStream != null ? Number(c.detectStream) : 1,
+    motionThreshold: c.motionThreshold != null ? Number(c.motionThreshold) : null,
+    // Registrar e avisar sao coisas diferentes. Numa camera interna (cozinha,
+    // sala) a pessoa entra e sai do quadro o dia todo: o evento vale para a
+    // linha do tempo, mas tocar o celular a cada ida ao fogao, nao.
+    notify: c.notify != null ? !!c.notify : true,
+    zones: normalizeZones(c.zones)
+  };
+}
+
+// Zonas: poligonos em coordenadas 0..1 (nao dependem da resolucao do stream).
+// Sem zona, a camera inteira conta; com zonas, so quem pisa dentro delas gera
+// alerta -- e assim que a rua e o quintal do vizinho param de acordar a casa.
+function normalizeZones(zones) {
+  if (!Array.isArray(zones)) return [];
+  return zones.map((z, i) => {
+    const points = (Array.isArray(z && z.points) ? z.points : [])
+      .map(pt => Array.isArray(pt) ? [Number(pt[0]), Number(pt[1])] : null)
+      .filter(pt => pt && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
+    if (points.length < 3) return null;
+    return { id: z.id || `z${i + 1}`, name: String(z.name || `zona ${i + 1}`).slice(0, 40), points };
+  }).filter(Boolean).slice(0, 8);
+}
+
+// Moradores. O MAC e o identificador: e o que o celular deixa na rede, e o
+// unico jeito barato e confiavel de saber quem esta em casa sem filmar ninguem.
+function normalizePeople(people) {
+  if (!Array.isArray(people)) return [];
+  return people.map((p, i) => {
+    if (!p || !p.name) return null;
+    const macs = (Array.isArray(p.macs) ? p.macs : [])
+      .map(m => String(m || '').toLowerCase().replace(/[^0-9a-f]/g, ''))
+      .filter(m => m.length === 12)
+      .map(m => m.replace(/(.{2})(?=.)/g, '$1:'));
+    const nome = String(p.name).trim().slice(0, 40);
+    if (!nome) return null;
+    return { id: p.id || slug(nome) || `p${i + 1}`, name: nome, macs };
+  }).filter(Boolean).slice(0, 20);
+}
+
+// So o que o painel de ver usa: as cameras (sem usuario nem senha) e os poucos
+// numeros que ele mostra.
+function sanitizeEnxuto(cfg) {
+  return {
+    password: !!cfg.password,
+    retentionDays: cfg.retentionDays,
+    minFreeGB: cfg.minFreeGB,
+    segmentSeconds: cfg.segmentSeconds,
+    vapid: cfg.vapid && cfg.vapid.publicKey ? { publicKey: cfg.vapid.publicKey } : null,
+    cameras: (cfg.cameras || []).map(c => ({
+      id: c.id, name: c.name, model: c.model,
+      recordStream: c.recordStream, liveStream: c.liveStream,
+      invertPan: c.invertPan, invertTilt: c.invertTilt,
+      detect: c.detect, notify: c.notify, zones: (c.zones || []).length
+    }))
   };
 }
 
@@ -126,15 +208,25 @@ function rtspInputArgs(cam) { return modelOf(cam).input.slice(); }
 function recordVideoArgs(cam) { return modelOf(cam).recordVideo.slice(); }
 
 // Versao sem senhas, segura para enviar ao navegador.
-function sanitize(cfg) {
+//
+// `completo` e para o painel local, que configura o NVR e precisa dos caminhos.
+// De fora (pelo tunel) vai so o que a tela de ver precisa: caminhos do disco,
+// binarios, config do tunel e -- principalmente -- os MACs dos moradores nao
+// tem o que fazer atravessando a internet a cada 30 segundos.
+function sanitize(cfg, completo = true) {
+  if (!completo) return sanitizeEnxuto(cfg);
   const out = JSON.parse(JSON.stringify(cfg));
   out.password = cfg.password ? true : false;
   out.cameras = out.cameras.map(c => ({
     id: c.id, name: c.name, ip: c.ip, model: c.model, user: c.user,
     hasPass: !!c.pass, recordStream: c.recordStream, liveStream: c.liveStream,
-    invertPan: c.invertPan, invertTilt: c.invertTilt
+    invertPan: c.invertPan, invertTilt: c.invertTilt,
+    detect: c.detect, detectStream: c.detectStream,
+    motionThreshold: c.motionThreshold, notify: c.notify, zones: c.zones || []
   }));
+  // a chave privada do push nao tem o que fazer no navegador; a publica sim
+  out.vapid = cfg.vapid && cfg.vapid.publicKey ? { publicKey: cfg.vapid.publicKey } : null;
   return out;
 }
 
-module.exports = { load, save, slug, normalizeCamera, rtspUrl, rtspInputArgs, recordVideoArgs, sanitize, CONFIG_PATH, DEFAULTS };
+module.exports = { load, save, slug, normalizeCamera, normalizeZones, normalizePeople, rtspUrl, rtspInputArgs, recordVideoArgs, sanitize, CONFIG_PATH, DEFAULTS };

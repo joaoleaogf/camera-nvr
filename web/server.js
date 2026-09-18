@@ -17,7 +17,13 @@ const storage = require('./lib/storage');
 const { Go2rtc, streamName, proxyHttp, proxyUpgrade } = require('./lib/go2rtc');
 const Controls = require('./lib/controls');
 const Playback = require('./lib/playback');
+const Thumbs = require('./lib/thumbs');
 const Tunnel = require('./lib/tunnel');
+const Events = require('./lib/events');
+const Yolo = require('./lib/yolo');
+const Detector = require('./lib/detect');
+const Presence = require('./lib/presence');
+const Push = require('./lib/push');
 const wsLib = require('./lib/ws');
 
 const PUBLIC = path.join(__dirname, 'public');
@@ -36,15 +42,62 @@ const live = new LiveManager(getConfig, log);
 const go2rtc = new Go2rtc(getConfig, log);
 const controls = new Controls(getConfig, log);
 const playback = new Playback(getConfig, log);
+const thumbs = new Thumbs(getConfig, log);
 const tunnel = new Tunnel(getConfig, log);
+
+// Grava um pedaco da config sem mexer no resto (o push guarda as chaves VAPID
+// que ele mesmo cria no primeiro uso).
+const saveParcial = (patch) => { Object.assign(cfg, patch); cfg = configLib.save(cfg); return cfg; };
+
+const events = new Events(getConfig, log);
+const yolo = new Yolo(getConfig, log);
+const detector = new Detector(getConfig, log, events, yolo);
+const presence = new Presence(getConfig, log, events);
+const push = new Push(getConfig, saveParcial, log);
 
 if (cfg.recordOnStart) recorder.start();
 go2rtc.start();
 tunnel.start();
 
-// retencao: roda no boot e depois a cada 6h
-storage.cleanup(cfg, log);
-setInterval(() => storage.cleanup(getConfig(), log), 6 * 3600 * 1000).unref();
+// O go2rtc precisa estar de pe para o detector conseguir um quadro; alem disso
+// nao adianta detectar antes de a camera estar publicando.
+events.load()
+  .then(() => { detector.start(); presence.start(); })
+  .catch(e => log('err', `alertas nao subiram: ${e.message}`));
+
+// Evento novo (nao a repeticao do mesmo alguem parado) vira aviso no celular.
+events.on('event', (ev) => {
+  if (!push.quer(ev.type)) return;
+  // camera marcada como "so registrar": entra no feed, nao toca o celular
+  const camEv = ev.camId && cfg.cameras.find(c => c.id === ev.camId);
+  if (camEv && camEv.notify === false) return;
+  const emCasa = presence.state().quantos;
+  const titulo = ev.type === 'person' ? (ev.zone || nomeCamera(ev.camId) || 'Movimento')
+    : ev.type === 'tamper' ? 'Camera sem imagem' : 'Casa';
+  const corpo = ev.type === 'arrival' || ev.type === 'departure'
+    ? `${ev.text} · ${emCasa} em casa` : ev.text;
+  // A foto vai como caminho com token de midia: o aviso chega no celular fora de
+  // casa, onde nao ha cookie de sessao para uma imagem de outra origem.
+  push.enviar({
+    titulo, corpo, tipo: ev.type, id: ev.id, t: ev.t, camId: ev.camId,
+    snap: ev.snap || null,
+    snapUrl: ev.snap ? `/api/t/${mediaToken()}/events/${encodeURIComponent(ev.snap)}/snap` : null
+  }).catch(e => log('push', `falha ao enviar: ${e.message}`));
+});
+
+function nomeCamera(id) {
+  const c = cfg.cameras.find(x => x.id === id);
+  return c ? c.name : null;
+}
+
+// retencao: roda no boot e depois a cada 6h. As miniaturas vao depois, para
+// encontrarem as gravacoes ja apagadas e sairem junto.
+const sweep = () => storage.cleanup(getConfig(), log)
+  .then(() => thumbs.prune(getConfig()))
+  .then(() => events.prune(getConfig()))
+  .catch(e => log('err', `retencao: ${e.message}`));
+sweep();
+setInterval(sweep, 6 * 3600 * 1000).unref();
 
 // Suspender/hibernar o PC congela tudo: ao voltar, os sockets RTSP ja morreram
 // mas o ffmpeg e o go2rtc nao percebem e ficam sem gravar. O salto do relogio
@@ -60,6 +113,8 @@ setInterval(() => {
   log('sys', `o PC ficou ${Math.round(gap / 1000)}s parado (suspensao?); religando captura`);
   recorder.restartAll('volta da suspensao');
   go2rtc.restart();
+  // as conexoes de alarme das cameras tambem ficaram penduradas
+  detector.stop(); detector.start();
 }, TICK_MS).unref();
 
 // ---- auth (opcional) --------------------------------------------------------
@@ -94,8 +149,9 @@ function mediaTokenValid(token) {
 }
 // So estas rotas GET aceitam o token de midia.
 function isMediaRoute(parts) {
-  return (parts[1] === 'recordings' && parts[2] && (parts[3] === 'play' || parts[3] === 'download')) ||
-    (parts[1] === 'cameras' && parts[2] && (parts[3] === 'snapshot' || parts[3] === 'hls'));
+  return (parts[1] === 'recordings' && parts[2] && (parts[3] === 'play' || parts[3] === 'download' || parts[3] === 'thumb')) ||
+    (parts[1] === 'cameras' && parts[2] && (parts[3] === 'snapshot' || parts[3] === 'hls')) ||
+    (parts[1] === 'events' && parts[2] && parts[3] === 'snap');
 }
 
 // CORS: o painel na Vercel (outra origem do mesmo site) chama esta API com cookie.
@@ -166,14 +222,34 @@ function readBody(req) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.map': 'application/json' };
-function serveStatic(res, file) {
+// Versao de cada estatico = mtime do arquivo. Entra como ?v=... nos links do
+// index.html, porque o `Cache-Control: no-cache` daqui NAO sobrevive ao caminho:
+// o Cloudflare reescreve para `max-age=14400`, e o navegador fica 4 h com o CSS
+// antigo enquanto ja recebeu o HTML novo -- exatamente o que quebra a tela.
+// Com a versao na URL, um arquivo novo e outra URL, e nao ha cache que atrapalhe.
+function versaoDe(nome) {
+  try { return Math.floor(fs.statSync(path.join(PUBLIC, nome)).mtimeMs).toString(36); }
+  catch (_) { return '0'; }
+}
+
+function serveStatic(res, file, versionado) {
   const ext = path.extname(file).toLowerCase();
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
-    // sem cache: senao o navegador continua com o painel antigo depois de atualizar
+    let corpo = data;
+    if (ext === '.html') {
+      corpo = Buffer.from(String(data)
+        .replace(/(href|src)="\/(style\.css|app\.js)"/g,
+          (_, attr, arq) => `${attr}="/${arq}?v=${versaoDe(arq)}"`));
+    }
+    // Cache longo SO quando a URL traz ?v=: ai um arquivo novo e outra URL.
+    // Sem versao (sw.js, manifest, um link antigo) fica no-cache, senao o
+    // navegador poderia guardar um ano de um endereco que nunca muda.
+    const cache = ext === '.html' ? 'no-store'
+      : versionado ? 'public, max-age=31536000, immutable' : 'no-cache';
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-cache' });
-    res.end(data);
+      'Cache-Control': cache });
+    res.end(corpo);
   });
 }
 
@@ -239,8 +315,14 @@ async function handleApi(req, res, parts, query) {
 
   if (parts[1] === 'state' && method === 'GET') {
     const disk = await storage.diskUsage(cfg);
+    // `?view=1` e o painel de VER (o estatico na Vercel), que so mostra cameras
+    // e alertas: para ele vai o minimo. O painel local e o de CONFIGURAR -- ele
+    // precisa dos caminhos e dos IPs, inclusive quando acessado de fora pelo
+    // tunel, que e como o NVR e administrado longe de casa. Gatear por origem
+    // quebrava exatamente esse caso (os campos viravam "undefined" na tela).
+    const soVer = query.view === '1';
     return json(res, 200, {
-      config: configLib.sanitize(cfg),
+      config: configLib.sanitize(cfg, !soVer),
       recording: recorder.isRunning(),
       cameras: recorder.status(),
       recordings: storage.recordingsSummary(cfg),
@@ -248,7 +330,14 @@ async function handleApi(req, res, parts, query) {
       go2rtc: go2rtc.status(),
       tunnel: tunnel.status(),
       disk,
-      logs: logs.slice(-60)
+      detect: detector.status(),
+      // A lista de aparelhos da LAN nunca vai aqui: ela so serve para cadastrar
+      // um morador, e para isso o painel pede /api/presence na hora.
+      presence: presence.state(!soVer, false),
+      events: events.list({ limit: 20 }),
+      eventsUnseen: events.unseen(),
+      push: { inscritos: push.lista(), chavePublica: push.chavePublica() },
+      logs: soVer ? [] : logs.slice(-60)
     });
   }
 
@@ -257,13 +346,24 @@ async function handleApi(req, res, parts, query) {
     if (b.outBase != null) cfg.outBase = String(b.outBase);
     if (b.ffmpeg != null) cfg.ffmpeg = String(b.ffmpeg);
     if (b.retentionDays != null) cfg.retentionDays = Math.max(1, Number(b.retentionDays) || 7);
+    if (b.minFreeGB != null) cfg.minFreeGB = Math.max(0, Number(b.minFreeGB) || 0);
+    if (b.thumbCacheMB != null) cfg.thumbCacheMB = Math.max(0, Number(b.thumbCacheMB) || 0);
     if (b.segmentSeconds != null) cfg.segmentSeconds = Math.max(60, Number(b.segmentSeconds) || 3600);
     if (b.port != null) cfg.port = Number(b.port) || 8080;
     if (b.password != null) { cfg.password = String(b.password); if (!cfg.password) sessions.clear(); }
+    if (b.eventRetentionDays != null) cfg.eventRetentionDays = Math.max(1, Number(b.eventRetentionDays) || 30);
+    if (b.yoloModel != null) cfg.yoloModel = String(b.yoloModel);
+    if (b.detectMinScore != null) cfg.detectMinScore = Math.min(0.95, Math.max(0.05, Number(b.detectMinScore) || 0.45));
+    if (b.detectCooldownMs != null) cfg.detectCooldownMs = Math.max(1000, Number(b.detectCooldownMs) || 4000);
+    if (b.detectIntervalSec != null) cfg.detectIntervalSec = Math.min(60, Math.max(1, Number(b.detectIntervalSec) || 3));
+    if (b.presenceIntervalSec != null) cfg.presenceIntervalSec = Math.max(20, Number(b.presenceIntervalSec) || 60);
+    if (b.presenceSubnet != null) cfg.presenceSubnet = String(b.presenceSubnet);
+    if (b.notify != null && typeof b.notify === 'object') cfg.notify = Object.assign({}, cfg.notify, b.notify);
     cfg = configLib.save(cfg);
     recorder.sync();
     go2rtc.sync();
     tunnel.sync();
+    detector.sync();
     return json(res, 200, { ok: true, config: configLib.sanitize(cfg) });
   }
 
@@ -278,6 +378,7 @@ async function handleApi(req, res, parts, query) {
     cfg = configLib.save(cfg);
     recorder.sync();
     go2rtc.sync();
+    detector.sync();
     controls.forget(cam.id); // IP/senha/modelo podem ter mudado
     return json(res, 200, { ok: true, id: cam.id });
   }
@@ -286,6 +387,7 @@ async function handleApi(req, res, parts, query) {
     cfg = configLib.save(cfg);
     recorder.sync();
     go2rtc.sync();
+    detector.sync();
     controls.forget(parts[2]);
     return json(res, 200, { ok: true });
   }
@@ -316,6 +418,14 @@ async function handleApi(req, res, parts, query) {
       if (parts[3] === 'light' && method === 'POST') return json(res, 200, { ok: true, light: await controls.setLight(id, await readBody(req)) });
       if (parts[3] === 'volume' && method === 'POST') return json(res, 200, { ok: true, volume: await controls.setVolume(id, (await readBody(req)).volume) });
       if (parts[3] === 'reboot' && method === 'POST') { await controls.reboot(id); return json(res, 200, { ok: true }); }
+      // As zonas sao desenhadas por cima da foto no painel e chegam em 0..1.
+      if (parts[3] === 'zones' && method === 'POST') {
+        const i = cfg.cameras.findIndex(c => c.id === id);
+        if (i < 0) return json(res, 404, { error: 'camera inexistente' });
+        cfg.cameras[i].zones = configLib.normalizeZones((await readBody(req)).zones);
+        cfg = configLib.save(cfg);
+        return json(res, 200, { ok: true, zones: cfg.cameras[i].zones });
+      }
     } catch (e) {
       return json(res, e.status || 502, { error: e.message });
     }
@@ -329,10 +439,26 @@ async function handleApi(req, res, parts, query) {
   }
 
   if (parts[1] === 'cleanup' && method === 'POST') {
-    const r = storage.cleanup(cfg, log); return json(res, 200, { ok: true, ...r });
+    const r = await storage.cleanup(cfg, log);
+    await thumbs.prune(cfg);
+    return json(res, 200, { ok: true, ...r });
   }
 
   if (parts[1] === 'recordings' && parts[2] && method === 'GET') {
+    // /api/recordings/:id/thumb/:arquivo/:segundos -> um quadro JPEG para a barra
+    // de tempo. Guardado em disco e imutavel: o navegador pode cachear de vez.
+    if (parts[3] === 'thumb' && parts[4] && parts[5]) {
+      let fp;
+      try { fp = await thumbs.get(parts[2], parts[4], parts[5]); }
+      catch (e) { res.writeHead(e.status || 500, { 'Retry-After': '2' }); return res.end(); }
+      if (!fp) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('sem quadro'); }
+      return fs.readFile(fp, (err, data) => {
+        if (err) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('sem quadro'); }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': data.length,
+          'Cache-Control': 'private, max-age=31536000, immutable' });
+        res.end(data);
+      });
+    }
     // /api/recordings/:id/play/:arquivo/:inicio/(index.m3u8|segN.ts) -> HLS H.264.
     // O inicio vai no caminho para os .ts do playlist caírem na mesma sessao.
     if (parts[3] === 'play' && parts[4] && parts[5] && parts[6]) {
@@ -366,6 +492,116 @@ async function handleApi(req, res, parts, query) {
     return json(res, 200, { items: storage.listRecordings(cfg, parts[2], 200) || [] });
   }
 
+  // ---- eventos --------------------------------------------------------------
+  if (parts[1] === 'events') {
+    // foto do evento: imutavel, o navegador pode guardar de vez
+    if (parts[2] && parts[3] === 'snap' && method === 'GET') {
+      const fp = events.snapPath(parts[2]);
+      if (!fp) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('sem foto'); }
+      return fs.readFile(fp, (err, data) => {
+        if (err) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('sem foto'); }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': data.length,
+          'Cache-Control': 'private, max-age=31536000, immutable' });
+        res.end(data);
+      });
+    }
+    if (parts[2] === 'seen' && method === 'POST') {
+      events.markSeen((await readBody(req)).ids || []);
+      return json(res, 200, { ok: true, naoVistos: events.unseen() });
+    }
+    if (!parts[2] && method === 'GET') {
+      return json(res, 200, {
+        items: events.list({ since: query.since, limit: query.limit, camId: query.cam, type: query.type }),
+        naoVistos: events.unseen(), agora: Date.now()
+      });
+    }
+  }
+
+  // ---- deteccao -------------------------------------------------------------
+  if (parts[1] === 'detect' && parts[2] === 'probe' && parts[3] && method === 'GET') {
+    try { return json(res, 200, await detector.probe(parts[3])); }
+    catch (e) { return json(res, e.status || 502, { error: e.message }); }
+  }
+  // "analisar agora": o botao de teste do painel. Devolve as pessoas achadas com
+  // as caixas, para dar para conferir a zona sem esperar alguem passar.
+  if (parts[1] === 'detect' && parts[2] === 'test' && parts[3] && method === 'POST') {
+    const r = await detector.analisarAgora(parts[3]);
+    if (!r) return json(res, 502, { error: 'nao consegui analisar (camera fora do ar ou modelo faltando)', modelo: yolo.status() });
+    return json(res, 200, { pessoas: r.pessoas, ignorado: !!r.ignorado, modelo: yolo.status() });
+  }
+
+  // ---- presenca -------------------------------------------------------------
+  if (parts[1] === 'presence' && !parts[2] && method === 'GET') {
+    return json(res, 200, presence.state(query.view !== '1'));
+  }
+  if (parts[1] === 'presence' && parts[2] === 'scan' && method === 'POST') {
+    await presence.scan();
+    return json(res, 200, presence.state(query.view !== '1'));
+  }
+  // "este e o meu celular": descobre o MAC de quem esta pedindo. So funciona da
+  // propria rede de casa -- pelo tunel o que chega e o IP publico, que nao diz
+  // nada sobre qual aparelho e.
+  if (parts[1] === 'presence' && parts[2] === 'meu-aparelho' && method === 'POST') {
+    const peer = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    if (req.headers['cf-connecting-ip']) {
+      return json(res, 400, { error: 'este pedido veio pela internet. Conecte o celular no Wi-Fi de casa e abra o painel local (http://IP-DO-PC:8080) para eu enxergar o aparelho.' });
+    }
+    if (/^(::1|127\.)/.test(peer)) {
+      return json(res, 400, { error: 'este é o próprio PC, não um celular. Abra este painel no celular, pelo Wi-Fi de casa.' });
+    }
+    const mac = await presence.macDoIp(peer);
+    if (!mac) return json(res, 404, { error: `não achei o MAC de ${peer} na tabela ARP. Tente de novo em alguns segundos.`, ip: peer });
+    const b = await readBody(req);
+    let pessoa = null;
+    if (b.personId) {
+      const lista = (cfg.people || []).slice();
+      const i = lista.findIndex(x => x.id === b.personId);
+      if (i < 0) return json(res, 404, { error: 'morador inexistente', mac, ip: peer });
+      if (!lista[i].macs.includes(mac)) lista[i] = Object.assign({}, lista[i], { macs: [...lista[i].macs, mac] });
+      cfg.people = lista;
+      cfg = configLib.save(cfg);
+      pessoa = cfg.people.find(x => x.id === b.personId);
+    }
+    return json(res, 200, { ok: true, mac, ip: peer, pessoa, presence: presence.state() });
+  }
+
+  // ---- moradores ------------------------------------------------------------
+  if (parts[1] === 'people' && !parts[2] && method === 'POST') {
+    const b = await readBody(req);
+    const pessoa = configLib.normalizePeople([b])[0];
+    if (!pessoa) return json(res, 400, { error: 'nome obrigatorio' });
+    const lista = (cfg.people || []).slice();
+    const i = lista.findIndex(x => x.id === pessoa.id);
+    if (i >= 0) lista[i] = pessoa; else lista.push(pessoa);
+    cfg.people = lista;
+    cfg = configLib.save(cfg);
+    return json(res, 200, { ok: true, id: pessoa.id, presence: presence.state() });
+  }
+  if (parts[1] === 'people' && parts[2] && method === 'DELETE') {
+    cfg.people = (cfg.people || []).filter(x => x.id !== parts[2]);
+    cfg = configLib.save(cfg);
+    return json(res, 200, { ok: true, presence: presence.state() });
+  }
+
+  // ---- avisos no celular ----------------------------------------------------
+  if (parts[1] === 'push' && parts[2] === 'key' && method === 'GET') {
+    return json(res, 200, { chavePublica: push.chavePublica() });
+  }
+  if (parts[1] === 'push' && parts[2] === 'subscribe' && method === 'POST') {
+    const b = await readBody(req);
+    try { return json(res, 200, Object.assign({ ok: true }, push.inscrever(b.subscription, b.apelido))); }
+    catch (e) { return json(res, 400, { error: e.message }); }
+  }
+  if (parts[1] === 'push' && parts[2] === 'unsubscribe' && method === 'POST') {
+    const b = await readBody(req);
+    return json(res, 200, Object.assign({ ok: true }, push.desinscrever(b.endpoint)));
+  }
+  if (parts[1] === 'push' && parts[2] === 'test' && method === 'POST') {
+    const r = await push.enviar({ titulo: 'NVR de casa', corpo: 'Se voce leu isto, os avisos estao funcionando.',
+      tipo: 'note', t: Date.now() });
+    return json(res, 200, Object.assign({ ok: true }, r));
+  }
+
   return json(res, 404, { error: 'rota inexistente' });
 }
 
@@ -396,7 +632,7 @@ const server = http.createServer((req, res) => {
   const safe = path.normalize(file).replace(/^(\.\.[\/\\])+/, '');
   const full = path.join(PUBLIC, safe);
   if (!full.startsWith(PUBLIC)) { res.writeHead(403); return res.end('forbidden'); }
-  serveStatic(res, full);
+  serveStatic(res, full, parsed.query && parsed.query.v != null);
 });
 
 // WebSocket: /api/cameras/:id/live?stream=0|1 (MSE/WebRTC do go2rtc) e
@@ -443,7 +679,8 @@ server.listen(cfg.port, () => {
 
 function shutdown() {
   log('http', 'encerrando...');
-  recorder.stop(); live.stopAll(); go2rtc.stop(); controls.closeAll(); playback.stopAll(); tunnel.stop();
+  recorder.stop(); live.stopAll(); go2rtc.stop(); controls.closeAll(); playback.stopAll(); thumbs.stopAll(); tunnel.stop();
+  detector.stop(); presence.stop();
   process.exit(0);
 }
 process.on('SIGINT', shutdown);

@@ -8,7 +8,10 @@ const { EventEmitter } = require('events');
 
 const CMD = {
   LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, CONFIG_SET: 1040, CONFIG_GET: 1042,
-  ABILITY: 1360, PTZ: 1400, TALK_START: 1430, TALK_DATA: 1432, TALK_CLAIM: 1434, MACHINE: 1450
+  ABILITY: 1360, PTZ: 1400, TALK_START: 1430, TALK_DATA: 1432, TALK_CLAIM: 1434, MACHINE: 1450,
+  // Alarmes: GUARD liga o envio; a camera passa a empurrar ALARM_INFO sozinha,
+  // sem ninguem perguntar, ate UNGUARD ou a conexao cair.
+  GUARD: 1500, UNGUARD: 1502, ALARM_INFO: 1504
 };
 const OK = new Set([100, 515]);
 const TALK_CHUNK = 320; // 40 ms de G.711 a 8 kHz
@@ -120,7 +123,11 @@ class DvripClient extends EventEmitter {
       const payload = this.buf.subarray(20, 20 + len);
       this.buf = this.buf.subarray(20 + len);
       const queue = this.pending.get(code);
-      if (!queue || !queue.length) { this.emit('message', code, payload); continue; }
+      if (!queue || !queue.length) {
+        if (code === CMD.ALARM_INFO) this._onAlarm(payload);
+        else this.emit('message', code, payload);
+        continue;
+      }
       const p = queue.shift();
       clearTimeout(p.timer);
       try { p.resolve(JSON.parse(payload.toString('utf8').replace(/[\0\n\r]+$/, ''))); }
@@ -133,6 +140,28 @@ class DvripClient extends EventEmitter {
     if (!OK.has(r.Ret)) throw new Error(`dvrip: ${obj.Name} falhou (Ret=${r.Ret})`);
     return r;
   }
+
+  // A camera manda {"AlarmInfo":{"Channel":0,"Event":"HumanDetection",
+  // "StartTime":"2026-09-18 14:02:11","Status":"Start"}}. Status alterna
+  // Start/Stop: um humano parado no quadro rende varios Start seguidos, entao
+  // quem consome precisa juntar (ver lib/events.js).
+  _onAlarm(payload) {
+    let obj;
+    try { obj = JSON.parse(payload.toString('utf8').replace(/[\0\n\r]+$/, '')); }
+    catch (_) { return; }
+    const a = obj && obj.AlarmInfo;
+    if (!a) return;
+    this.emit('alarm', {
+      event: String(a.Event || ''),
+      status: String(a.Status || 'Start'),
+      channel: Number(a.Channel) || 0,
+      startTime: a.StartTime || null
+    });
+  }
+
+  // Liga/desliga o empurrao de alarmes nesta conexao.
+  async guard() { return this._checked(CMD.GUARD, { Name: 'Guard' }); }
+  async unguard() { return this.request(CMD.UNGUARD, { Name: 'Unguard' }).catch(() => {}); }
 
   async getConfig(name) { return (await this._checked(CMD.CONFIG_GET, { Name: name }))[name]; }
   async setConfig(name, value) { return this._checked(CMD.CONFIG_SET, { Name: name, [name]: value }); }
