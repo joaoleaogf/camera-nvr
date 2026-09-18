@@ -11,6 +11,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="/style.css">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icon-180.png">
 </head>
 <body>
   <main id="login" class="login" hidden>
@@ -34,10 +36,11 @@
 
     <div class="hud" id="hud">
       <div class="bar bar-top">
-        <p id="recStatus" class="glass pill status" aria-live="polite"></p>
+        <p id="recStatus" class="glass pill status" aria-live="polite"><span id="recStatusText"></span></p>
         <nav class="glass seg tabs" role="tablist" aria-label="Seções">
           <button type="button" role="tab" id="tabLive" aria-controls="viewLive" aria-selected="true">Ao vivo</button>
           <button type="button" role="tab" id="tabRec" aria-controls="viewRec" aria-selected="false">Gravações</button>
+          <button type="button" role="tab" id="tabAlerts" aria-controls="viewAlerts" aria-selected="false">Alertas <span id="alertBadge" class="badge" hidden></span></button>
         </nav>
       </div>
 
@@ -144,6 +147,35 @@
         </div>
       </section>
     </div>
+
+      <!-- ---------------- alertas ---------------- -->
+      <section id="viewAlerts" class="layer" role="tabpanel" aria-labelledby="tabAlerts" hidden>
+        <div class="glass casa" id="casa">
+          <span class="panel-name">Em casa agora</span>
+          <div id="casaPessoas" class="casa-pessoas"></div>
+        </div>
+
+        <div class="glass avisos" id="avisosBox">
+          <div class="avisos-head">
+            <span class="panel-name">Avisos neste aparelho</span>
+            <div class="avisos-botoes">
+              <button type="button" id="btnInstalar" class="btn btn-lamp" hidden>Instalar app</button>
+              <button type="button" id="btnPush" class="btn">Ativar</button>
+            </div>
+          </div>
+          <p id="pushHint" class="hint"></p>
+        </div>
+
+        <div class="glass alert-feed" id="feed">
+          <div class="alert-feed-head">
+            <span class="panel-name">Últimos alertas</span>
+            <button type="button" id="btnFeedSeen" class="ico ico-text" aria-label="Marcar como lidos">Lidos</button>
+          </div>
+          <div id="feedList" class="alert-feed-list"></div>
+        </div>
+
+        <p id="disco" class="disco"></p>
+      </section>
   </div>
 
   <p id="toast" class="toast" role="status" hidden></p>

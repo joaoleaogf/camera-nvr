@@ -330,3 +330,73 @@ button.rec-time:hover { color: var(--lamp); }
 @media (prefers-reduced-motion: reduce) {
   *, .hud { transition: none !important; }
 }
+
+/* ---- alertas ---------------------------------------------------------------
+   Aqui nao ha video por tras: a aba rola como uma lista comum, com um veu
+   escuro para o texto nao brigar com o ultimo quadro que ficou na tela. */
+#viewAlerts {
+  overflow: auto; pointer-events: auto; background: rgba(16, 17, 20, .82);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  padding: calc(var(--padt) + 56px) var(--pad) calc(var(--padb) + 16px);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.badge {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
+  margin-left: 5px; border-radius: 999px; background: var(--lamp); color: #1a1205;
+  font: 700 12px/1 var(--cond);
+}
+
+.casa, .avisos, .alert-feed { padding: 12px 14px; }
+.casa-pessoas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.casa-vazio { color: var(--muted); font-size: 14px; margin-top: 8px; }
+.morador {
+  display: flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(0, 0, 0, .3); font: 600 15px/1 var(--cond);
+}
+.morador::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--muted);
+}
+.morador.dentro { color: var(--text); }
+.morador.dentro::before { background: #6FCF7F; box-shadow: 0 0 0 4px rgba(111, 207, 127, .16); }
+.morador.fora { color: var(--muted); }
+
+.avisos-head, .alert-feed-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.avisos .hint { text-align: left; margin-top: 8px; }
+
+.alert-feed-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.alerta {
+  display: flex; gap: 10px; align-items: center; padding: 8px;
+  border-radius: 12px; background: rgba(0, 0, 0, .28); border: 1px solid transparent;
+}
+.alerta.novo { border-color: rgba(243, 165, 59, .45); }
+.alerta img {
+  width: 108px; aspect-ratio: 16 / 9; border-radius: 9px; object-fit: cover;
+  background: #15171A; flex: none;
+}
+.alerta .marca {
+  width: 108px; aspect-ratio: 16 / 9; border-radius: 9px; background: rgba(255, 255, 255, .06);
+  display: grid; place-items: center; font-size: 22px; flex: none;
+}
+.alerta .corpo { flex: 1; min-width: 0; }
+.alerta .titulo { font: 600 16px/1.2 var(--cond); }
+.alerta .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.alerta .quando { color: var(--muted); font-size: 12.5px; white-space: nowrap; align-self: flex-start; }
+.alerta.tipo-tamper { border-color: rgba(224, 82, 74, .5); }
+.alert-vazio { color: var(--muted); font-size: 14px; padding: 6px 0; }
+
+/* Com tres abas o topo nao cabe num iPhone: abaixo de 480 px a pilula de
+   gravacao fica so no ponto colorido (o texto continua no title e no leitor de
+   tela). Antes disso ela aparecia cortada em "Grava", que parecia defeito. */
+@media (max-width: 480px) {
+  #recStatusText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bar-top .status { padding: 9px; flex: 0 0 auto; }
+  .tabs button { padding: 6px 11px; }
+}
+.avisos-botoes { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Armazenamento: quando o disco aperta, a retencao come as gravacoes mais
+   antigas antes do prazo. Sem este aviso, o historico encolhe em silencio. */
+.disco { margin: 0; text-align: center; color: var(--muted); font-size: 13px; }
+.disco.apertado { color: var(--lamp); }

@@ -54,6 +54,50 @@ celular, e o `/api/state` faz o servidor olhar o disco. Então: as fotos param
 enquanto o HUD está escondido (ninguém olhando) ou a aba em segundo plano, e voltam
 no mesmo instante em que você mexe; o `/api/state` também para com a aba oculta.
 
+## Alertas e avisos no celular
+
+A terceira aba, **Alertas**, é o lado de fora do sistema de detecção que roda no
+PC (como ele funciona está em [web/README.md](../web/README.md)). Ela tem três
+pedaços:
+
+- **Em casa agora** — os moradores, aceso quem está. Vem da varredura de Wi-Fi do
+  servidor, não das câmeras. Quem *cadastra* morador é o painel local — inclusive
+  porque o botão “É este aparelho” precisa que o celular fale direto com o PC,
+  pela rede de casa.
+- **Avisos neste aparelho** — liga/desliga o Web Push deste celular.
+- **Últimos alertas** — o feed, com a foto do momento e a pessoa já circulada.
+  As fotos vêm pelo token de mídia no caminho da URL, porque um `<img>` de outra
+  origem não manda o cookie da sessão.
+
+### Instalar como app
+
+**Android** é o caso fácil: o Chrome dispara `beforeinstallprompt`, o painel guarda
+o evento e mostra um botão **“Instalar app”** de verdade, em vez de mandar você
+caçar no menu ⋮. Instalar dá ícone próprio e janela sem barra de endereço — mas os
+avisos funcionam **mesmo sem instalar**, porque o Android não exige isso.
+
+**iPhone** é o caso chato: o Safari não deixa um site comum pedir notificação. Web
+Push só funciona depois de *Compartilhar › Adicionar à Tela de Início*, abrindo o
+painel por esse ícone, e o Safari não oferece botão de instalar — a dica no painel
+explica o caminho.
+
+Os ícones cobrem os dois: `icon-192.png` e `icon-512.png` para o Android,
+`icon-maskable-512.png` com o desenho reduzido a 62% (o Android recorta em
+círculo, e o que passa da zona segura some) e `icon-180.png` para o
+`apple-touch-icon` do iOS, que só aceita PNG.
+
+O service worker **não guarda nada em cache** de propósito: painel de câmera que
+mostra estado velho engana mais do que ajuda. Ele existe só para receber os avisos
+com o app fechado.
+
+Um detalhe que custou pensar: a foto do alerta mora no servidor de casa (outra
+origem), e o aviso chega quando ninguém tem o app aberto para perguntar o
+endereço da API. Então a página deixa esse endereço guardado no **Cache Storage**
+(`nvr-config` → `/api-base`), que o worker lê na hora de montar a notificação.
+
+Cada tipo+câmera tem sua **tag**: um alerta novo da mesma câmera substitui o
+anterior, em vez de empilhar cinco avisos iguais na tela de bloqueio.
+
 ## Detalhes que vão ao ar junto
 
 - `vercel.json` traz o **CSP**: o `img-src`/`media-src`/`connect-src` precisa citar o

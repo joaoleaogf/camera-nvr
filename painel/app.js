@@ -260,7 +260,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
 
 async function start() {
   let st;
-  try { st = await api('state'); } catch (ex) { if (ex.status !== 401) { showLogin(); $('#loginError').textContent = ex.message; } return; }
+  try { st = await api('state?view=1'); } catch (ex) { if (ex.status !== 401) { showLogin(); $('#loginError').textContent = ex.message; } return; }
   $('#login').hidden = true;
   $('#app').hidden = false;
   state.cameras = st.config.cameras;
@@ -269,7 +269,10 @@ async function start() {
   renderRecCams();
   renderRail();
   if (location.hash === '#gravacoes') showTab('rec');
+  else if (location.hash === '#alertas') showTab('alerts');
   else selectCamera(state.selected || state.cameras[0].id);
+  prepararAvisos();
+  atualizaAlertas(st);
   clearInterval(state.thumbTimer);
   state.thumbTimer = setInterval(refreshRail, 20000);
   clearInterval(state.stateTimer);
@@ -278,44 +281,55 @@ async function start() {
 
 function pollStatus() {
   if (document.hidden) return; // com a aba escondida ninguem le o aviso
-  api('state').then(renderStatus).catch(() => {});
+  api('state?view=1').then(renderStatus).catch(() => {});
 }
 
 function renderStatus(st) {
+  if (st.events) atualizaAlertas(st);
+  renderDisco(st);
   const el = $('#recStatus');
   const recording = Object.values(st.cameras || {}).filter(c => c.recording).length;
   el.classList.toggle('on', st.recording && recording > 0);
-  el.textContent = st.recording
+  const texto = st.recording
     ? (recording === 1 ? 'Gravando 1 câmera' : `Gravando ${recording} câmeras`)
     : 'Gravação parada';
+  // o texto vive num <span> porque no celular, com tres abas, so o ponto cabe
+  $('#recStatusText').textContent = texto;
+  el.title = texto;
 }
 
 // ---- abas -------------------------------------------------------------------
+const HASH_ABA = { rec: '#gravacoes', alerts: '#alertas' };
 function showTab(which) {
-  const isLive = which === 'live';
   state.tab = which;
-  $('#tabLive').setAttribute('aria-selected', String(isLive));
-  $('#tabRec').setAttribute('aria-selected', String(!isLive));
-  $('#viewLive').hidden = !isLive;
-  $('#viewRec').hidden = isLive;
-  $('#liveVideo').hidden = !isLive;
-  $('#recVideo').hidden = isLive;
-  history.replaceState(null, '', isLive ? location.pathname + location.search : '#gravacoes');
-  if (isLive) {
+  for (const [aba, botao] of [['live', '#tabLive'], ['rec', '#tabRec'], ['alerts', '#tabAlerts']]) {
+    $(botao).setAttribute('aria-selected', String(which === aba));
+  }
+  $('#viewLive').hidden = which !== 'live';
+  $('#viewRec').hidden = which !== 'rec';
+  $('#viewAlerts').hidden = which !== 'alerts';
+  $('#liveVideo').hidden = which !== 'live';
+  $('#recVideo').hidden = which !== 'rec';
+  history.replaceState(null, '', HASH_ABA[which] || location.pathname + location.search);
+  if (which === 'live') {
     closePlayer();
     stageMsg('');
     selectCamera(state.selected);
     idlePoke();
-  } else {
-    live.close();
-    talk.stop();
-    stageMsg('');
-    hud.classList.remove('idle');
-    openRecordings();
+    return;
   }
+  // fora do ao vivo nada de video nem microfone abertos: gastariam dados do
+  // celular sem ninguem olhando
+  live.close();
+  talk.stop();
+  stageMsg('');
+  hud.classList.remove('idle');
+  if (which === 'rec') openRecordings();
+  else { closePlayer(); abrirAlertas(); }
 }
 $('#tabLive').addEventListener('click', () => showTab('live'));
 $('#tabRec').addEventListener('click', () => showTab('rec'));
+$('#tabAlerts').addEventListener('click', () => showTab('alerts'));
 
 // ---- esconder o HUD quando ninguem mexe (ao vivo) -----------------------------
 const hud = $('#hud');
@@ -1070,3 +1084,215 @@ document.addEventListener('visibilitychange', () => {
 });
 
 start();
+
+// ---- alertas ----------------------------------------------------------------
+// A aba vive de dois pedaços: quem está em casa (vem da varredura de Wi-Fi do
+// servidor) e o que as câmeras viram. Chega junto com o /api/state, que o painel
+// já busca de 30 em 30 s; abrir a aba força uma busca na hora.
+const ICONE_ALERTA = { person: '🧍', arrival: '🏠', departure: '🚪', tamper: '⚠️', motion: '👀', note: '🔔' };
+const quando = (ms) => {
+  const s = Math.floor((Date.now() - ms) / 1000);
+  if (s < 60) return 'agora';
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
+};
+const escapa = (t) => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+function atualizaAlertas(st) {
+  if (st.presence) renderCasa(st.presence);
+  if (st.events) renderFeed(st.events);
+  const n = st.eventsUnseen || 0;
+  const badge = $('#alertBadge');
+  badge.hidden = !n;
+  badge.textContent = n > 99 ? '99+' : String(n);
+}
+
+// "guardando 7 dias · 51 GB livres", e em ambar quando estiver perto do minimo.
+// Abaixo de minFreeGB a retencao passa a apagar as gravacoes mais antigas antes
+// do prazo: o historico encolhe sem ninguem perceber.
+const GB = (b) => `${(b / 1e9).toFixed(b < 1e10 ? 1 : 0)} GB`;
+function renderDisco(st) {
+  const el = $('#disco');
+  if (!el) return;
+  const d = st.disk, c = st.config || {};
+  if (!d || !d.total) { el.textContent = ''; return; }
+  const minimo = (c.minFreeGB || 0) * 1e9;
+  const apertado = minimo > 0 && d.free < minimo * 1.5;
+  el.classList.toggle('apertado', apertado);
+  el.textContent = apertado
+    ? `${GB(d.free)} livres — perto do mínimo de ${c.minFreeGB} GB: as gravações mais antigas começam a ser apagadas antes dos ${c.retentionDays} dias.`
+    : `Guardando ${c.retentionDays} dias · ${GB(d.free)} livres de ${GB(d.total)}`;
+}
+
+function renderCasa(pr) {
+  const alvo = $('#casaPessoas');
+  if (!pr.pessoas || !pr.pessoas.length) {
+    alvo.innerHTML = '<p class="casa-vazio">Ninguém cadastrado ainda. Cadastre os moradores no painel de casa.</p>';
+    return;
+  }
+  const ordenados = pr.pessoas.slice().sort((a, b) => (b.emCasa - a.emCasa) || a.name.localeCompare(b.name));
+  alvo.innerHTML = ordenados.map(p =>
+    `<span class="morador ${p.emCasa ? 'dentro' : 'fora'}">${escapa(p.name)}</span>`).join('');
+}
+
+function renderFeed(eventos) {
+  const alvo = $('#feedList');
+  if (!eventos.length) {
+    alvo.innerHTML = '<p class="alert-vazio">Nenhum alerta ainda.</p>';
+    return;
+  }
+  alvo.innerHTML = eventos.map(e => {
+    const cam = state.cameras.find(c => c.id === e.camId);
+    const sub = [cam && cam.name, e.score ? `${Math.round(e.score * 100)}%` : null].filter(Boolean).join(' · ');
+    return `<article class="alerta tipo-${e.type} ${e.seen ? '' : 'novo'}">
+      ${e.snap ? `<img alt="" data-snap="${escapa(e.snap)}">`
+        : `<div class="marca">${ICONE_ALERTA[e.type] || '🔔'}</div>`}
+      <div class="corpo">
+        <p class="titulo">${escapa(e.text || e.type)}</p>
+        ${sub ? `<p class="sub">${escapa(sub)}</p>` : ''}
+      </div>
+      <span class="quando">${quando(e.t)}</span>
+    </article>`;
+  }).join('');
+  // as fotos vão por token de mídia no caminho (o <img> de outra origem não
+  // manda o cookie da sessão)
+  for (const img of alvo.querySelectorAll('img[data-snap]')) {
+    mediaUrl(`events/${encodeURIComponent(img.dataset.snap)}/snap`)
+      .then(u => { img.src = u; })
+      .catch(() => { img.remove(); });
+  }
+}
+
+async function abrirAlertas() {
+  try {
+    const r = await api('events?limit=50');
+    renderFeed(r.items || []);
+    const badge = $('#alertBadge');
+    badge.hidden = !r.naoVistos;
+    badge.textContent = r.naoVistos > 99 ? '99+' : String(r.naoVistos || '');
+    const pr = await api('presence?view=1');
+    renderCasa(pr);
+  } catch (ex) { if (ex.status !== 401) toast(ex.message); }
+}
+
+$('#btnFeedSeen').addEventListener('click', async () => {
+  const ids = [...$('#feedList').querySelectorAll('.alerta.novo')].length;
+  try {
+    const r = await api('events?limit=100');
+    await api('events/seen', { method: 'POST', body: { ids: (r.items || []).map(e => e.id) } });
+    abrirAlertas();
+    toast(ids ? 'Alertas marcados como lidos' : 'Nada novo por aqui');
+  } catch (ex) { if (ex.status !== 401) toast(ex.message); }
+});
+
+// ---- avisos no celular ------------------------------------------------------
+// Só funciona em HTTPS. No **iPhone** ainda exige "Adicionar à Tela de Início":
+// o Safari não deixa um site comum pedir notificação. No **Android** não exige —
+// instalar só dá o ícone e a janela sem barra. A dica diz qual é o seu caso, em
+// vez de deixar um botão que falha sem explicação.
+const noIphone = /iPad|iPhone|iPod/.test(navigator.userAgent);
+const noAndroid = /Android/.test(navigator.userAgent);
+const instalado = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// O Android avisa quando o app pode ser instalado; guardamos o evento para
+// oferecer um botão de verdade, em vez de mandar o usuário caçar no menu ⋮.
+let promptInstalar = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  promptInstalar = e;
+  $('#btnInstalar').hidden = false;
+});
+window.addEventListener('appinstalled', () => {
+  promptInstalar = null;
+  $('#btnInstalar').hidden = true;
+  toast('App instalado. Abra pelo ícone para receber os avisos.');
+});
+$('#btnInstalar').addEventListener('click', async () => {
+  if (!promptInstalar) return;
+  promptInstalar.prompt();
+  const escolha = await promptInstalar.userChoice.catch(() => ({ outcome: 'dismissed' }));
+  if (escolha.outcome === 'accepted') { promptInstalar = null; $('#btnInstalar').hidden = true; }
+});
+
+function pushPossivel() {
+  return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window;
+}
+function bytesDaChave(b64) {
+  const s = (b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+}
+
+async function prepararAvisos() {
+  const botao = $('#btnPush'), dica = $('#pushHint');
+  if (!pushPossivel()) {
+    botao.hidden = true;
+    dica.textContent = !window.isSecureContext
+      ? 'Os avisos exigem HTTPS. Abra o painel pelo endereço do túnel, não pelo IP da rede local.'
+      : noIphone && !instalado
+        ? 'No iPhone, toque em Compartilhar › Adicionar à Tela de Início e abra o painel por esse ícone.'
+        : 'Este navegador não faz notificação web.';
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    // o worker precisa saber o endereço do servidor de casa para buscar a foto
+    // do alerta quando o app estiver fechado
+    const c = await caches.open('nvr-config');
+    await c.put('/api-base', new Response(API));
+    await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    botao.hidden = false;
+    botao.textContent = sub ? 'Desativar' : 'Ativar';
+    dica.textContent = sub
+      ? (instalado || !promptInstalar
+        ? 'Este aparelho recebe avisos de pessoa detectada e de quem chega em casa.'
+        : 'Recebendo avisos. Instale o app para abrir direto pelo ícone.')
+      : noIphone && !instalado
+        ? 'No iPhone, adicione à Tela de Início antes de ativar.'
+        : noAndroid && !instalado
+          ? 'Pode ativar já. Instalar o app é opcional: dá ícone próprio e tela cheia.'
+          : 'Ligue para receber aviso quando alguém aparecer nas câmeras.';
+  } catch (ex) {
+    botao.hidden = true;
+    dica.textContent = `Não consegui preparar os avisos: ${ex.message}`;
+  }
+}
+
+$('#btnPush').addEventListener('click', async () => {
+  const botao = $('#btnPush');
+  botao.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    const atual = await reg.pushManager.getSubscription();
+    if (atual) {
+      await api('push/unsubscribe', { method: 'POST', body: { endpoint: atual.endpoint } });
+      await atual.unsubscribe();
+      toast('Avisos desligados neste aparelho');
+    } else {
+      if (await Notification.requestPermission() !== 'granted') {
+        toast('Você precisa permitir as notificações.');
+        return;
+      }
+      const { chavePublica } = await api('push/key');
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: bytesDaChave(chavePublica)
+      });
+      await api('push/subscribe', {
+        method: 'POST',
+        body: { subscription: sub.toJSON(),
+          apelido: noIphone ? 'iPhone' : noAndroid ? 'Android' : (navigator.platform || 'aparelho') }
+      });
+      toast('Pronto: os avisos chegam neste aparelho');
+    }
+    await prepararAvisos();
+  } catch (ex) {
+    toast(`Não consegui: ${ex.message}`);
+  } finally { botao.disabled = false; }
+});
+
+// Abrir pela notificação cai direto nos alertas.
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#alertas' && state.tab !== 'alerts') showTab('alerts');
+});
