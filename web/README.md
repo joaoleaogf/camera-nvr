@@ -46,6 +46,12 @@ serve o painel).
 | Ver ao vivo (H.264 sob demanda) | botão “Ao vivo” no card / “Ver todas ao vivo” |
 | Uso de disco, nº de arquivos, última gravação | cabeçalho / cards |
 | Limpar antigos agora | Configurações |
+| Ver os alertas (pessoa, chegada/saída, câmera cega) | **Alertas**, abaixo das câmeras |
+| Câmera que só registra, sem tocar o celular | “Avisar no celular”, no card da câmera |
+| Desenhar as zonas de alerta de cada câmera | card da câmera → “Zonas de alerta…” |
+| Cadastrar moradores e ver quem está em casa | **Quem está em casa** |
+| Ligar os avisos no celular e escolher o que notifica | **Avisos no celular** |
+| Modelo de detecção, sensibilidade, varredura da rede | **Detecção** |
 
 ## Como o “ao vivo” funciona
 
@@ -124,6 +130,195 @@ seja por firmware ou por estarem montadas de cabeça para baixo. Cada câmera te
 `invertTilt` no `nvr.config.json`). O padrão vem do modelo — as **Xiongmai já vêm
 invertidas**, as Yoosee não —; se a sua se comportar diferente, é só desmarcar.
 
+## Alertas: pessoa detectada e quem está em casa
+
+Uma escada de três degraus, do barato para o caro. A ordem existe por CPU: o
+degrau de cima custa zero e o de baixo só roda nos poucos quadros em que
+aconteceu alguma coisa.
+
+| degrau | quem faz | custo | o que entrega |
+|---|---|---|---|
+| **gatilho** | um quadro da sub-stream a cada `detectIntervalSec` (padrão 3 s) | ~1,5% de um núcleo por câmera | “olha isto” |
+| **confirmação** | YOLO (ONNX) no PC | ~300 ms por quadro | “são 2 pessoas, 87%, nestas posições” |
+| **zona** | o servidor | ~0 | “e elas estão *no portão*, não na rua” |
+
+Sem o segundo degrau, cada galho balançando viraria alerta. Sem o terceiro, o
+vizinho passando na calçada acordaria a casa toda.
+
+### Ligar a detecção
+
+1. Instale o detector (é a **única** dependência npm do projeto, e é opcional —
+   sem ela o NVR sobe igual e a detecção cai para “o que a câmera disser”):
+   ```powershell
+   cd C:\CameraGravacoes\web
+   npm install
+   ```
+2. Baixe um modelo YOLO em ONNX para `C:\CameraGravacoes\bin\yolo11n.onnx`
+   (~11 MB, [assets do Ultralytics](https://github.com/ultralytics/assets/releases)).
+   O caminho é ajustável em **Detecção** no painel.
+3. O painel mostra em **Detecção** se o modelo carregou e, por câmera, se o
+   alarme está chegando.
+
+Roda em **CPU de propósito**: o detector só acorda quando alguma coisa aconteceu,
+uns poucos quadros por minuto, não a 30 fps. Não vale a briga de instalar o build
+CUDA para economizar 200 ms num evento a cada dez minutos.
+
+### Por que o gatilho olha os quadros, e não o alarme da câmera
+
+O plano original era usar o alarme que as Xiongmai empurram pela porta 34567:
+custo zero. Medido em 18/09/2026, **não funciona nestas câmeras**: com a detecção
+humanoide ligada no firmware, escutei tudo que as duas câmeras do portão mandaram
+por 4 minutos — nenhuma mensagem, de código nenhum — enquanto o YOLO rodando na
+gravação do mesmo intervalo achava gente passando. Um gatilho que falha calado é
+pior que um que custa um pouco de CPU.
+
+Então o modo `auto` (e o `motion`) amostra um quadro a cada `detectIntervalSec` e
+manda direto ao YOLO. Custo medido: decodificar a sub-stream 800×448 HEVC sai a
+~70× o tempo real numa thread (~1,5% de um núcleo por câmera); o YOLO leva ~0,3 s
+por quadro. Três câmeras a cada 3 s ≈ 30% de **um** núcleo.
+
+O limite é a amostragem: comparado segundo a segundo com a gravação, em 5 minutos
+passaram 5 pessoas, quase todas visíveis só 1–2 s (gente atravessando a rua ao
+fundo), e o intervalo de 3 s pegou 2. Quem **entra** pelo portão fica visível
+muito mais tempo. Para pegar também quem passa correndo, baixe o intervalo — o
+custo cresce na mesma proporção.
+
+O modo `alarm` continua existindo para firmware que empurre alarme de verdade.
+
+### O alarme da câmera
+
+As Xiongmai empurram alarme sozinhas pela porta 34567 (DVRIP): `MotionDetect`,
+e nos firmwares que têm, `HumanDetection` e `PEA`/tripwire. O servidor mantém uma
+conexão por câmera só para isso, separada da dos controles, e reconecta sozinho
+com espera crescente.
+
+No cadastro da câmera, **“O que esta câmera detecta?”** pergunta ao firmware o que
+ele sabe fazer e diz se está ligado. Se a detecção humanoide existir mas estiver
+desligada, ligue no app **iCSee** — o painel não mexe na configuração da câmera de
+propósito (escrever no bloco `Detect` de um firmware desconhecido é jeito fácil de
+perder a câmera).
+
+Câmera sem alarme (a Yoosee) cai no **modo vídeo**: um ffmpeg analisa 2 quadros
+por segundo da sub-stream e avisa quando a diferença entre quadros passa do
+`motionThreshold`. Funciona, mas gasta CPU o tempo todo e erra mais de madrugada,
+quando o ruído do sensor sobe — por isso é a segunda opção, não a primeira.
+
+Alarme de **sabotagem** (`VideoBlind`, `VideoLoss`) vira um evento próprio: câmera
+tapada ou sem sinal é justamente o que se quer saber na hora.
+
+O modo vídeo abre **mais uma conexão RTSP** na câmera, além da gravação. As
+Xiongmai aguentam de sobra; numa câmera Wi-Fi barata que já vive caindo, se a
+gravação começar a falhar depois de ligar a detecção, é o primeiro suspeito —
+ponha aquela câmera em **Detecção: desligada** e veja se estabiliza.
+
+### Como saber se está funcionando
+
+Cada card de câmera tem uma linha de estado da detecção, do tipo:
+
+```
+🟢 olhando o vídeo · um quadro a cada 3s · última pessoa vista 12s atrás · 1 zona
+🟢 olhando o vídeo · um quadro a cada 3s · nenhuma pessoa vista ainda · zona muito pequena (Portão) · 🔕 só registra
+```
+
+Ela responde de uma olhada as perguntas de "liguei os alertas e não chega nada":
+o detector está recebendo quadros? já viu alguém? a zona é plausível? esta câmera
+avisa ou só registra? Passe na frente da câmera: se "última pessoa vista" mudou e o
+alerta não saiu, o problema é a zona.
+
+### Registrar ≠ avisar
+
+Cada câmera tem **“Avisar no celular”** no cadastro. Desmarcado, ela continua
+gerando evento (aparece no feed, fica na linha do tempo, guarda a foto) mas não
+toca o celular de ninguém.
+
+Isso existe por causa das **câmeras internas**. Numa cozinha, a pessoa entra e sai
+do quadro o dia todo: eventos separados por mais de 45 s são eventos novos, e cada
+um seria uma notificação. No portão isso é exatamente o que se quer; na cozinha,
+vira spam em dois dias e você desliga tudo. O padrão é avisar — desmarque nas
+internas.
+
+### Zonas
+
+O botão **“Zonas”** fica no próprio card da câmera (ao lado de “Ao vivo” e
+“Editar”). Ele abre a foto atual dela e você marca os cantos da área com o
+dedo/mouse. Conta o **pé** da pessoa (a base da caixa), não
+o centro: é onde ela pisa que decide se está no portão ou na calçada do vizinho.
+
+- Sem nenhuma zona, a câmera inteira gera alerta.
+- Com zonas, quem está fora delas é ignorado em silêncio.
+- **“Testar agora”** olha a câmera na hora e desenha as pessoas achadas com o
+  pé marcado, para conferir a zona sem esperar alguém passar.
+
+As zonas são guardadas em 0..1, então continuam válidas se você trocar a
+resolução do stream.
+
+### Quem está em casa
+
+Vem do **celular no Wi-Fi**, não da câmera. Numa sub-stream 800×448 um rosto a 5 m
+tem uns 20 px: reconhecimento facial não teria com o que trabalhar. Já o celular
+carrega um identificador estável o dia todo, funciona no escuro, atravessa parede
+e não grava imagem de ninguém.
+
+O servidor manda um pacote UDP para cada IP da faixa (o Windows precisa resolver o
+MAC para enviar, e isso enche a tabela ARP) e lê `arp -a` **uma vez**. São 254
+pacotes e um processo, em vez de 254 pings.
+
+Em **Quem está em casa** você cadastra cada morador. Há dois jeitos de informar o
+aparelho:
+
+- **“📱 É este aparelho”** — abra este painel **no próprio celular**, pelo Wi-Fi de
+  casa (`http://IP-DO-PC:8080`), e toque no botão. O servidor olha o IP de quem
+  fez o pedido e traduz para MAC pela tabela ARP. Nenhum navegador entrega o MAC
+  do aparelho (nenhum, em nenhum sistema — é bloqueado por privacidade), então
+  essa volta pelo servidor é o jeito de fazer isso sem caçar o endereço nas
+  configurações do telefone. Pelo túnel não funciona: o que chega lá é o IP
+  público, que não diz qual aparelho é.
+- **Escolher na lista** dos aparelhos vistos na última varredura.
+
+Duas ressalvas honestas:
+
+- O **iPhone usa um MAC privado por rede**. Ele é estável para o seu Wi-Fi, mas
+  não é o MAC “de verdade” do aparelho: pegue o que aparece na lista, com o
+  celular conectado em casa.
+- Celular **dorme o Wi-Fi** e some da tabela por minutos com a pessoa em casa.
+  Por isso “saiu” só vale depois de **12 minutos** sumido. Um alerta de saída
+  errado é pior que um alerta atrasado.
+
+### Avisos no celular (Web Push)
+
+Sem biblioteca: o `crypto` do Node faz o VAPID (JWT ES256, RFC 8292) e a cifragem
+`aes128gcm` (RFC 8291) — o conteúdo vai cifrado para a chave do aparelho, então
+nem a Apple nem o Google leem “pessoa no portão”. A foto do alerta viaja como
+imagem grande do aviso, com a pessoa já circulada.
+
+As chaves VAPID nascem sozinhas no primeiro uso e ficam no `nvr.config.json`.
+**Não as apague**: trocar a chave obriga todo aparelho a se inscrever de novo.
+
+Push exige **contexto seguro**. Em `http://IP-da-LAN:8080` o navegador nem
+oferece, então o app de verdade é o **painel remoto** pelo túnel (HTTPS) —
+veja [painel/README.md](../painel/README.md). No painel local o botão só funciona
+em `localhost`.
+
+Em **Avisos no celular** dá para escolher o que notifica e um horário de silêncio.
+O silêncio **não cala** pessoa detectada nem câmera cega: é de madrugada que eles
+importam.
+
+### O que isto não faz
+
+- **Não diz quem é** pela câmera. Nome só vem da presença por Wi-Fi.
+- **Não conta quem entrou e saiu** pelo portão. Contar cruzamentos exige seguir a
+  pessoa entre quadros, e duas pessoas juntas viram uma. O contador da casa é o
+  da presença, que é confiável.
+- **Não entende cena** (“tem louça na pia”). Isso pede um modelo de visão com
+  linguagem, que é o degrau seguinte.
+
+### Retenção dos eventos
+
+Eventos são minúsculos (uma linha JSON em `<pasta destino>\events\AAAA-MM-DD.jsonl`),
+então duram mais que o vídeo: `eventRetentionDays` são **30 dias** por padrão,
+contra 7 das gravações. Dá para olhar “quando foi que sumiu a bicicleta” depois de
+o vídeo já ter ido. As fotos ficam em `events\snaps\` com teto de 512 MB.
+
 ## API (resumo)
 
 - `GET /api/state` — config, status de gravação, disco, resumo das gravações, logs
@@ -152,6 +347,16 @@ invertidas**, as Yoosee não —; se a sua se comportar diferente, é só desmar
   (luz/volume só nas Xiongmai)
 - `POST /api/cameras/:id/ptz` `{command, action: "start"|"stop"}` · `/light` `{mode, brightness}` ·
   `/volume` `{volume}` · `/reboot`
+- `POST /api/cameras/:id/zones` `{zones: [{name, points: [[x,y], ...]}]}` — zonas em 0..1
+  (o campo `notify` da câmera, em `POST /api/cameras`, separa registrar de avisar)
+- `GET /api/events?since=&limit=&cam=&type=` — alertas (mais novos primeiro)
+- `GET /api/events/:foto/snap` — a foto do alerta, com a pessoa já circulada
+- `POST /api/events/seen` `{ids}` — marca como lidos (uma marca d'água, que sobrevive ao reinício)
+- `GET /api/detect/probe/:id` — o que o firmware da câmera sabe detectar
+- `POST /api/detect/test/:id` — analisa a câmera agora e devolve as pessoas com as caixas
+- `GET /api/presence` · `POST /api/presence/scan` — quem está em casa
+- `POST /api/people` `{name, macs}` · `DELETE /api/people/:id`
+- `GET /api/push/key` · `POST /api/push/subscribe` · `/unsubscribe` · `/test`
 - WebSocket `/api/cameras/:id/live?stream=0|1` — ao vivo com áudio (MSE/WebRTC do go2rtc)
 - WebSocket `/api/cameras/:id/talk` — microfone: envie PCM 16 bits, 8 kHz, mono → alto-falante
 
