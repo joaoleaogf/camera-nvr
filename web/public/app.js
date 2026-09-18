@@ -42,8 +42,8 @@ function render() {
   // rec state
   const rec = state.recording;
   const p = $('#recState');
-  p.textContent = rec ? '● Gravando' : '● Parado';
-  p.className = 'pill ' + (rec ? 'on' : 'off');
+  p.textContent = rec ? 'Gravando' : 'Parado';
+  p.className = 'chip-st ' + (rec ? 'on' : 'off');
   $('#btnStart').classList.toggle('hidden', rec);
   $('#btnStop').classList.toggle('hidden', !rec);
   $('#btnLogout').classList.toggle('hidden', !c.password);
@@ -51,6 +51,10 @@ function render() {
   renderStats();
   renderCameras();
   renderChips();
+  renderEventos();
+  renderPresenca();
+  renderPush();
+  renderDetect();
   renderLogs();
   fillSettings();
 }
@@ -73,32 +77,105 @@ function renderStats() {
       sub: apertado ? `no limite de ${state.config.minFreeGB} GB: apagando os mais antigos` : undefined });
   }
   $('#stats').innerHTML = cards.map(c => `
-    <div class="stat"><div class="k">${c.k}</div><div class="v">${c.v}</div>
-    ${c.sub ? `<div class="k">${c.sub}</div>` : ''}
-    ${c.bar != null ? `<div class="bar"><i style="width:${c.bar}%;background:${c.bar > 90 ? 'var(--danger)' : 'var(--accent)'}"></i></div>` : ''}
+    <div class="metric"><div class="rot">${c.k}</div><div class="val">${c.v}</div>
+    ${c.sub ? `<div class="sup">${c.sub}</div>` : ''}
+    ${c.bar != null ? `<div class="prog"><i class="${c.bar > 90 ? 'alerta' : ''}" style="width:${c.bar}%"></i></div>` : ''}
     </div>`).join('');
 }
 
+// Foto da câmera no card. A URL só muda a cada MINIATURA_MS, então entre duas
+// atualizações o navegador reaproveita a mesma imagem — sem isso, cada render
+// (a cada 4 s) acordaria o RTSP das três câmeras.
+const MINIATURA_MS = 30000;
+const miniaturas = new Map();
+function urlMiniatura(cam) {
+  const agora = Date.now();
+  const atual = miniaturas.get(cam.id);
+  if (atual && agora - atual.em < MINIATURA_MS) return atual.url;
+  const url = `/api/cameras/${encodeURIComponent(cam.id)}/snapshot?stream=1&t=${agora}`;
+  miniaturas.set(cam.id, { url, em: agora });
+  return url;
+}
+
+let camsHtml = '';
 function renderCameras() {
   const grid = $('#cameras');
-  grid.innerHTML = state.config.cameras.map(cam => {
+  const html = state.config.cameras.map(cam => {
     const st = state.cameras[cam.id] || {};
     const rs = state.recordings[cam.id] || {};
     const rec = !!st.recording;
     const onScreen = tiles.has(cam.id);
     const lv = (state.live || {})[cam.id];
     return `<div class="cam ${onScreen ? 'live-on' : ''}" data-id="${cam.id}">
-      <div class="thumb">📷 ${cam.name}</div>
+      <div class="thumb"><img src="${urlMiniatura(cam)}" alt="" loading="lazy"
+        onerror="this.remove()"><span class="thumb-nome">📷 ${escapeHtml(cam.name)}</span></div>
       <div class="body">
         <div class="name"><span class="dot ${rec ? 'rec' : 'down'}"></span>${cam.name}</div>
-        <div class="meta">${cam.ip} · ${rec ? 'gravando' : 'offline'}${lv ? ` · ao vivo ${lv.streams.map(s => s === 0 ? 'HD' : 'SD').join('+')}` : ''}</div>
+        <div class="meta">${cam.ip || '—'} · ${rec ? 'gravando' : 'offline'}${lv ? ` · ao vivo ${lv.streams.map(s => s === 0 ? 'HD' : 'SD').join('+')}` : ''}</div>
         <div class="meta">${rs.count || 0} arq · ${fmtBytes(rs.bytes || 0)} · últ ${ago(rs.latest)}</div>
+        <div class="meta">${estadoDeteccao(cam)}</div>
         <div class="actions">
           <button class="${onScreen ? 'ghost' : 'ok'}" data-live="${cam.id}">${onScreen ? '■ Fechar' : '▶ Ao vivo'}</button>
+          <button class="ghost" data-zones="${cam.id}">Zonas</button>
           <button class="ghost" data-edit="${cam.id}">Editar</button>
         </div>
       </div></div>`;
   }).join('') || '<p class="muted">Nenhuma câmera. Clique em “Adicionar câmera”.</p>';
+  // só escreve quando algo mudou: evita piscar a foto a cada 4 s
+  if (html === camsHtml) return;
+  camsHtml = html;
+  grid.innerHTML = html;
+}
+
+// Uma linha por camera dizendo o que a deteccao esta fazendo. Sem isto, "liguei
+// os alertas e nao chega nada" nao tem como ser diagnosticado da tela.
+function estadoDeteccao(cam) {
+  if (cam.detect === 'off') return '🔕 detecção desligada';
+  const d = (state.detect && state.detect.cameras[cam.id]) || null;
+  if (!d) return '⏳ detecção subindo';
+  const partes = [];
+
+  // conectar não é o mesmo que funcionar: a câmera pode estar com a detecção
+  // desligada no firmware e nunca empurrar nada
+  const semFirmware = d.firmware && !d.firmware.human && !d.firmware.motion;
+  const luz = !d.conectado ? '🔴' : semFirmware && d.modo === 'alarm' ? '🟡' : '🟢';
+  partes.push(`${luz} ${d.modo === 'alarm' ? 'alarme da câmera' : 'olhando o vídeo'}`);
+  if (d.modo === 'motion' && d.modoDesejado === 'alarm') partes.push('a câmera estava com a detecção desligada');
+  if (d.firmware && d.modo === 'alarm') {
+    partes.push(`firmware: humanoide ${d.firmware.human ? 'ligada' : '<b>desligada</b>'}` +
+      `, movimento ${d.firmware.motion ? 'ligado' : 'desligado'}`);
+  }
+  if (d.modo === 'motion' && d.intervaloSeg) partes.push(`um quadro a cada ${d.intervaloSeg}s`);
+
+  // "último gatilho" é o que responde "passei na frente e funcionou?" sem
+  // precisar esperar um alerta chegar no celular
+  const oQue = d.modo === 'motion' ? 'pessoa vista' : 'alarme';
+  partes.push(d.ultimo ? `última ${oQue} ${ago(d.ultimo)}` : `nenhuma ${oQue} ainda`);
+
+  const zonas = cam.zones || [];
+  if (!zonas.length) partes.push('<b>sem zona</b> (a câmera inteira alerta)');
+  else {
+    // zona minúscula quase sempre é erro de desenho: o pé da pessoa nunca cai
+    // dentro, e o alerta some sem dizer por quê
+    const minúsculas = zonas.filter(z => areaZona(z) < 0.03).map(z => z.name);
+    partes.push(`${zonas.length} zona${zonas.length > 1 ? 's' : ''}`);
+    if (minúsculas.length) {
+      partes.push(`<b style="color:var(--warn)">zona muito pequena (${minúsculas.map(escapeHtml).join(', ')}): ` +
+        'quase nada vai cair dentro — redesenhe</b>');
+    }
+  }
+  if (cam.notify === false) partes.push('🔕 só registra');
+  if (d.erro) partes.push(`<span class="muted">${escapeHtml(d.erro)}</span>`);
+  return partes.join(' · ');
+}
+
+// Área da caixa que envolve a zona, em fração do quadro. Serve de aviso grosseiro
+// de desenho errado — não precisa ser a área exata do polígono.
+function areaZona(z) {
+  const pts = z.points || [];
+  if (pts.length < 3) return 0;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
 }
 
 function renderLogs() {
@@ -110,11 +187,13 @@ function escapeHtml(s) { return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;'
 function fillSettings() {
   if (document.activeElement && $('#settingsForm').contains(document.activeElement)) return; // nao sobrescreve enquanto edita
   const c = state.config, f = $('#settingsForm');
-  f.outBase.value = c.outBase;
-  f.retentionDays.value = c.retentionDays;
-  f.minFreeGB.value = c.minFreeGB;
-  f.segmentMin.value = Math.round(c.segmentSeconds / 60);
-  f.ffmpeg.value = c.ffmpeg;
+  // `?? ''` em tudo: um campo ausente na resposta virava a palavra "undefined"
+  // dentro do input, e salvar gravava isso como caminho de verdade.
+  f.outBase.value = c.outBase ?? '';
+  f.retentionDays.value = c.retentionDays ?? '';
+  f.minFreeGB.value = c.minFreeGB ?? '';
+  f.segmentMin.value = c.segmentSeconds ? Math.round(c.segmentSeconds / 60) : '';
+  f.ffmpeg.value = c.ffmpeg ?? '';
   f.password.value = '';
 }
 
@@ -153,24 +232,34 @@ function openCam(cam) {
   if (cam) { f.id.value = cam.id; f.name.value = cam.name; f.ip.value = cam.ip; f.user.value = cam.user;
     f.model.value = cam.model || 'xiongmai';
     f.recordStream.value = cam.recordStream; f.liveStream.value = cam.liveStream;
-    f.invertPan.checked = !!cam.invertPan; f.invertTilt.checked = !!cam.invertTilt; }
-  else sugereInversao();
+    f.invertPan.checked = !!cam.invertPan; f.invertTilt.checked = !!cam.invertTilt;
+    f.detect.value = cam.detect || 'auto'; f.detectStream.value = String(cam.detectStream != null ? cam.detectStream : 1);
+    f.notify.checked = cam.notify !== false; }
+  else { sugereInversao(); $('#camForm').notify.checked = true; }
+  $('#probeOut').textContent = '';
+  $('#btnZonas').classList.toggle('hidden', !cam);
+  $('#btnProbe').classList.toggle('hidden', !cam);
   camModal.classList.remove('hidden');
 }
 // trocar o modelo de uma câmera nova volta o sentido para o padrão dele
 $('#camForm').model.addEventListener('change', () => { if (!$('#camForm').id.value) sugereInversao(); });
 $('#btnAddCam').addEventListener('click', () => openCam(null));
 $('#cameras').addEventListener('click', e => {
-  const live = e.target.dataset.live, edit = e.target.dataset.edit;
+  const live = e.target.dataset.live, edit = e.target.dataset.edit, zonas = e.target.dataset.zones;
   if (live) toggleTile(live);
   if (edit) openCam(state.config.cameras.find(c => c.id === edit));
+  if (zonas) openZones(zonas);
 });
 $('#camForm').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
   const body = { id: f.id.value || undefined, name: f.name.value, ip: f.ip.value, model: f.model.value, user: f.user.value,
     pass: f.pass.value, recordStream: +f.recordStream.value, liveStream: +f.liveStream.value,
-    invertPan: f.invertPan.checked, invertTilt: f.invertTilt.checked };
+    invertPan: f.invertPan.checked, invertTilt: f.invertTilt.checked,
+    detect: f.detect.value, detectStream: +f.detectStream.value, notify: f.notify.checked,
+    // as zonas ja foram salvas pelo proprio editor; reenviar as do estado evita
+    // que salvar a camera as apague
+    zones: (state.config.cameras.find(c => c.id === f.id.value) || {}).zones || [] };
   const r = await api('cameras', { method: 'POST', body: JSON.stringify(body) });
   if (r.error) return alert(r.error);
   camModal.classList.add('hidden'); refresh();
@@ -426,7 +515,8 @@ pbar.addEventListener('pointerdown', e => {
 if (window.ResizeObserver) new ResizeObserver(() => saveGeom()).observe(playerEl);
 
 // ---- fechar modais / atalhos ------------------------------------------------
-$$('[data-close]').forEach(b => b.addEventListener('click', () => camModal.classList.add('hidden')));
+// fecha o modal em que o botao esta, e nao sempre o da camera: agora ha mais de um
+$$('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('.modal').classList.add('hidden')));
 camModal.addEventListener('click', e => { if (e.target === camModal) camModal.classList.add('hidden'); });
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
@@ -483,3 +573,481 @@ setInterval(() => {
   const theaterOn = !playerEl.classList.contains('hidden') && pmode === 'theater';
   if (!theaterOn) refresh();
 }, 4000);
+
+// =============================================================================
+//  ALERTAS: feed de eventos, moradores (presença), avisos no celular e zonas
+// =============================================================================
+let filtroEvt = '';
+const TIPO_ICONE = { person: '🧍', arrival: '🏠', departure: '🚪', tamper: '⚠️', motion: '👀', note: '🔔' };
+
+function renderEventos() {
+  const alvo = $('#eventosCorpo');
+  const itens = (state.events || []).filter(e => !filtroEvt || e.type === filtroEvt);
+  const naoVistos = state.eventsUnseen || 0;
+  const contador = $('#evtCount');
+  contador.classList.toggle('hidden', !naoVistos);
+  contador.textContent = `${naoVistos} novo${naoVistos > 1 ? 's' : ''}`;
+  contador.className = 'chip-st sem-dot' + (naoVistos ? ' on' : ' hidden');
+  // o mesmo número na barra de abas do celular
+  const badge = $('#tabBadge');
+  badge.textContent = naoVistos > 99 ? '99+' : String(naoVistos);
+  badge.classList.toggle('hidden', !naoVistos);
+
+  if (!itens.length) {
+    alvo.innerHTML = `<tr><td colspan="5" class="tabela-vazia">Nada ainda. ${modeloOk()
+      ? 'Assim que alguém aparecer, cai aqui.'
+      : 'Falta o modelo de detecção — veja “Detecção” ao lado.'}</td></tr>`;
+    return;
+  }
+  alvo.innerHTML = itens.map(e => {
+    const cam = state.config.cameras.find(c => c.id === e.camId);
+    const durou = e.endT > e.t + 2000 ? `durou ${Math.round((e.endT - e.t) / 1000)}s` : '';
+    const zona = e.zone ? `zona ${escapeHtml(e.zone)}` : '';
+    const detalhe = [zona, durou].filter(Boolean).join(' · ');
+    return `<tr class="tipo-${e.type} ${e.seen ? '' : 'novo'}">
+      <td>${e.snap
+        ? `<img class="mini" src="/api/events/${encodeURIComponent(e.snap)}/snap" alt="" loading="lazy" data-full="${e.snap}">`
+        : `<div class="mini-vazia">${TIPO_ICONE[e.type] || '🔔'}</div>`}</td>
+      <td class="evento">${escapeHtml(e.text || e.type)}
+        ${detalhe ? `<span class="detalhe">${detalhe}</span>` : ''}</td>
+      <td class="col-cam">${cam ? escapeHtml(cam.name) : '—'}</td>
+      <td class="col-conf conf">${e.score ? Math.round(e.score * 100) + '%' : '—'}</td>
+      <td class="col-quando quando" title="${new Date(e.t).toLocaleString('pt-BR')}">${ago(e.t)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// chips: alvo de toque maior que um <select> de 31px e tudo visível de uma vez
+$('#evtFilter').addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-filtro]');
+  if (!chip) return;
+  filtroEvt = chip.dataset.filtro;
+  $$('#evtFilter .chip').forEach(c => {
+    const ativo = c === chip;
+    c.classList.toggle('on', ativo);
+    c.setAttribute('aria-selected', String(ativo));
+  });
+  renderEventos();
+});
+$('#btnEvtSeen').addEventListener('click', async () => {
+  const ids = (state.events || []).map(e => e.id);
+  await api('events/seen', { method: 'POST', body: JSON.stringify({ ids }) });
+  refresh();
+});
+// clique na foto abre em tamanho cheio (o evento da madrugada merece zoom)
+$('#eventos').addEventListener('click', e => {
+  const snap = e.target.dataset && e.target.dataset.full;
+  if (snap) window.open(`/api/events/${encodeURIComponent(snap)}/snap`, '_blank');
+});
+
+// ---- moradores --------------------------------------------------------------
+function renderPresenca() {
+  const pr = state.presence || { pessoas: [], desconhecidos: [] };
+  $('#emCasa').textContent = `🏠 ${pr.quantos || 0}`;
+  // sem-dot precisa sobreviver: a pílula já tem o ícone da casa, um ponto a
+  // mais só polui
+  $('#emCasa').className = 'chip-st sem-dot' + (pr.quantos ? ' on' : '');
+  $('#moradores').innerHTML = pr.pessoas.length ? pr.pessoas.map(p => `
+    <div class="pessoa" data-person="${p.id}">
+      <span class="dot ${p.emCasa ? 'rec' : 'down'}"></span>
+      <span class="nome">${escapeHtml(p.name)}</span>
+      <span class="quando">${p.emCasa ? 'em casa desde ' + hhmm(p.desde)
+        : p.visto ? 'visto ' + ago(p.visto) : 'nunca visto'}</span>
+    </div>`).join('')
+    : '<p class="muted small">Ninguém cadastrado. Adicione um morador e escolha o celular dele na lista de aparelhos vistos.</p>';
+  $('#presencaInfo').textContent = (pr.erro ? `erro: ${pr.erro} · ` : '') +
+    (pr.ultimaVarredura ? `rede varrida ${ago(pr.ultimaVarredura)}` : 'ainda não varreu');
+}
+$('#moradores').addEventListener('click', e => {
+  const el = e.target.closest('[data-person]');
+  if (el) openPerson((state.presence.pessoas || []).find(p => p.id === el.dataset.person));
+});
+$('#btnScan').addEventListener('click', async (e) => {
+  e.target.disabled = true; e.target.textContent = 'Varrendo…';
+  try { await api('presence/scan', { method: 'POST' }); await refresh(); }
+  finally { e.target.disabled = false; e.target.textContent = 'Varrer a rede agora'; }
+});
+
+const personModal = $('#personModal');
+// A lista de aparelhos da LAN nao vem mais no /api/state (nao e assunto de uma
+// consulta a cada 4 s): e pedida aqui, no unico lugar que a usa.
+let aparelhosLan = [];
+async function openPerson(p) {
+  const f = $('#personForm');
+  f.reset();
+  $('#btnDelPerson').classList.toggle('hidden', !p);
+  if (p) { f.id.value = p.id; f.name.value = p.name; f.macs.value = (p.macs || []).join('\n'); }
+  $('#esteAparelhoOut').textContent = '';
+  $('#macSugestoes').innerHTML = '<span class="small muted">procurando aparelhos na rede…</span>';
+  personModal.classList.remove('hidden');
+  try { aparelhosLan = (await api('presence')).desconhecidos || []; } catch (_) { aparelhosLan = []; }
+  // aparelhos sem dono viram botão: é bem mais fácil que digitar um MAC
+  const soltos = aparelhosLan;
+  $('#macSugestoes').innerHTML = soltos.length
+    ? '<span class="small muted">Aparelhos vistos na rede (clique para adicionar):</span>' +
+      soltos.map(d => `<button type="button" class="chip" data-mac="${d.mac}">${d.mac} · ${d.ip}</button>`).join('')
+    : '<span class="small muted">Nenhum aparelho sem dono na última varredura.</span>';
+}
+$('#btnAddPerson').addEventListener('click', () => openPerson(null));
+$('#btnEsteAparelho').addEventListener('click', async (e) => {
+  const out = $('#esteAparelhoOut');
+  e.target.disabled = true;
+  out.textContent = 'procurando este aparelho na rede…';
+  try {
+    const r = await api('presence/meu-aparelho', { method: 'POST', body: JSON.stringify({}) });
+    if (r.error) { out.innerHTML = `<span style="color:var(--warn)">${escapeHtml(r.error)}</span>`; return; }
+    const f = $('#personForm');
+    const atuais = f.macs.value.split('\n').map(s => s.trim()).filter(Boolean);
+    if (!atuais.includes(r.mac)) atuais.push(r.mac);
+    f.macs.value = atuais.join('\n');
+    out.innerHTML = `<span style="color:var(--ok)">achei: ${r.mac} (${r.ip}) — agora salve.</span>`;
+  } catch (ex) { out.textContent = 'falhou: ' + ex.message; }
+  finally { e.target.disabled = false; }
+});
+$('#macSugestoes').addEventListener('click', e => {
+  const mac = e.target.dataset.mac;
+  if (!mac) return;
+  const f = $('#personForm');
+  const atuais = f.macs.value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!atuais.includes(mac)) atuais.push(mac);
+  f.macs.value = atuais.join('\n');
+});
+$('#personForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await api('people', { method: 'POST', body: JSON.stringify({
+    id: f.id.value || undefined, name: f.name.value,
+    macs: f.macs.value.split('\n').map(s => s.trim()).filter(Boolean) }) });
+  if (r.error) return alert(r.error);
+  personModal.classList.add('hidden'); refresh();
+});
+$('#btnDelPerson').addEventListener('click', async () => {
+  const id = $('#personForm').id.value;
+  if (!confirm('Remover este morador?')) return;
+  await api('people/' + id, { method: 'DELETE' });
+  personModal.classList.add('hidden'); refresh();
+});
+
+// ---- avisos no celular ------------------------------------------------------
+// Push exige contexto seguro: em http://IP-da-LAN o navegador nem oferece. Por
+// isso o app de verdade é o painel remoto (HTTPS pelo túnel); aqui o botão
+// funciona só em localhost, e a mensagem explica em vez de falhar calada.
+function pushSuportado() {
+  return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window;
+}
+function b64ToBytes(b64) {
+  const s = (b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+}
+async function renderPush() {
+  const alvo = $('#pushEstado');
+  const inscritos = (state.push && state.push.inscritos) || [];
+  $('#pushAparelhos').innerHTML = inscritos.length
+    ? inscritos.map(a => `${escapeHtml(a.apelido)} · ${a.servico}`).join('<br>')
+    : 'nenhum aparelho inscrito';
+  $('#btnPushTest').disabled = !inscritos.length;
+  if (!pushSuportado()) {
+    alvo.innerHTML = window.isSecureContext
+      ? 'Este navegador não faz notificação web.'
+      : 'Avisos exigem HTTPS. Use o <b>painel remoto</b> no celular (o do túnel) e instale-o na tela de início.';
+    $('#btnPush').disabled = true;
+    return;
+  }
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  alvo.textContent = sub ? 'Este aparelho está recebendo avisos.' : 'Este aparelho ainda não recebe avisos.';
+  $('#btnPush').textContent = sub ? 'Desativar neste aparelho' : 'Ativar neste aparelho';
+  $('#btnPush').className = sub ? 'ghost' : 'ok';
+  fillNotify();
+}
+$('#btnPush').addEventListener('click', async () => {
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    const atual = await reg.pushManager.getSubscription();
+    if (atual) {
+      await api('push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: atual.endpoint }) });
+      await atual.unsubscribe();
+      toast('Avisos desligados neste aparelho');
+      return refresh();
+    }
+    if (await Notification.requestPermission() !== 'granted') return alert('Você precisa permitir as notificações.');
+    const { chavePublica } = await api('push/key');
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(chavePublica) });
+    const r = await api('push/subscribe', { method: 'POST', body: JSON.stringify({
+      subscription: sub.toJSON(), apelido: navigator.platform || 'aparelho' }) });
+    if (r.error) return alert(r.error);
+    toast('Avisos ligados neste aparelho');
+    refresh();
+  } catch (e) { alert('Não consegui ativar: ' + e.message); }
+});
+$('#btnPushTest').addEventListener('click', async () => {
+  const r = await api('push/test', { method: 'POST' });
+  toast(`Enviado para ${r.enviados} aparelho(s)${r.removidos ? `, ${r.removidos} removido(s)` : ''}`);
+  if (!r.enviados) refresh();
+});
+function fillNotify() {
+  const f = $('#notifyForm');
+  if (document.activeElement && f.contains(document.activeElement)) return;
+  const n = state.config.notify || {};
+  f.person.checked = n.person !== false;
+  f.arrival.checked = n.arrival !== false;
+  f.departure.checked = n.departure === true;
+  f.tamper.checked = n.tamper !== false;
+  f.quietFrom.value = (n.quiet && n.quiet.from) || '';
+  f.quietTo.value = (n.quiet && n.quiet.to) || '';
+}
+$('#notifyForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const quiet = f.quietFrom.value && f.quietTo.value ? { from: f.quietFrom.value, to: f.quietTo.value } : null;
+  await api('settings', { method: 'POST', body: JSON.stringify({ notify: {
+    person: f.person.checked, arrival: f.arrival.checked,
+    departure: f.departure.checked, tamper: f.tamper.checked, quiet } }) });
+  toast('Avisos salvos');
+  refresh();
+});
+
+// ---- detecção ---------------------------------------------------------------
+const modeloOk = () => !!(state && state.detect && state.detect.modelo && state.detect.modelo.ok);
+function renderDetect() {
+  const d = state.detect || {};
+  const m = d.modelo || {};
+  const cams = Object.entries(d.cameras || {});
+  const linhaCams = cams.length
+    ? cams.map(([id, c]) => {
+        const nome = (state.config.cameras.find(x => x.id === id) || {}).name || id;
+        const como = c.modo === 'alarm' ? 'alarme da câmera' : 'olhando o vídeo';
+        return `<div>${c.conectado ? '🟢' : '🔴'} ${escapeHtml(nome)} · ${como}` +
+          `${c.erro ? ` · <span class="muted">${escapeHtml(c.erro)}</span>` : ''}</div>`;
+      }).join('')
+    : '<div class="muted">nenhuma câmera com detecção ligada</div>';
+  $('#modeloEstado').innerHTML = (m.ok
+    ? `<div style="color:var(--ok)">✔ modelo pronto${m.carregado ? '' : ' (carrega no primeiro alerta)'}</div>`
+    : `<div style="color:var(--warn)">⚠ ${escapeHtml(m.motivo || 'modelo indisponível')}</div>
+       <div class="muted small">Sem ele o alerta sai sem confirmar se é gente. Veja o README para instalar.</div>`) +
+    linhaCams;
+  const f = $('#detectForm');
+  if (document.activeElement && f.contains(document.activeElement)) return;
+  const c = state.config;
+  f.yoloModel.value = c.yoloModel ?? '';
+  f.detectMinScore.value = c.detectMinScore ?? '';
+  f.detectCooldownSec.value = Math.round((c.detectCooldownMs || 4000) / 1000);
+  f.detectIntervalSec.value = c.detectIntervalSec ?? '';
+  f.presenceIntervalSec.value = c.presenceIntervalSec ?? '';
+}
+$('#detectForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  await api('settings', { method: 'POST', body: JSON.stringify({
+    yoloModel: f.yoloModel.value, detectMinScore: +f.detectMinScore.value,
+    detectCooldownMs: (+f.detectCooldownSec.value) * 1000,
+    detectIntervalSec: +f.detectIntervalSec.value, presenceIntervalSec: +f.presenceIntervalSec.value }) });
+  toast('Detecção salva');
+  refresh();
+});
+$('#btnProbe').addEventListener('click', async () => {
+  const id = $('#camForm').id.value;
+  const out = $('#probeOut');
+  out.textContent = 'perguntando à câmera…';
+  const r = await api('detect/probe/' + id);
+  if (r.error) { out.textContent = 'não consegui: ' + r.error; return; }
+  const achados = Object.entries(r.deteccoes || {});
+  out.innerHTML = !r.alarme ? escapeHtml(r.motivo || 'esta câmera não empurra alarme')
+    : achados.length
+      ? '<b>Detecções do firmware:</b><br>' + achados.map(([k, v]) =>
+          `${k.replace('Detect.', '')}: ${v && v.Enable ? '<span style="color:var(--ok)">ligada</span>'
+            : '<span style="color:var(--warn)">desligada</span> (ligue no app iCSee)'}`).join('<br>')
+      : 'conectou, mas este firmware não expõe os blocos de detecção — vai funcionar pelo alarme comum de movimento.';
+});
+
+// ---- editor de zonas --------------------------------------------------------
+const zoneModal = $('#zoneModal');
+let zoneCamId = null, zonas = [], emCurso = [], zoneBoxes = [];
+function openZones(camId) {
+  zoneCamId = camId;
+  const cam = state.config.cameras.find(c => c.id === camId);
+  zonas = JSON.parse(JSON.stringify(cam.zones || []));
+  emCurso = []; zoneBoxes = [];
+  $('#zoneCam').textContent = cam.name;
+  $('#zoneOut').textContent = '';
+  const img = $('#zoneImg');
+  $('#zoneSemFoto').classList.add('hidden');
+  img.onload = () => { $('#zoneSemFoto').classList.add('hidden'); desenhaZonas(); };
+  // camera fora do ar nao pode deixar o editor mudo: avisa e segue desenhavel
+  img.onerror = () => { img.removeAttribute('src'); $('#zoneSemFoto').classList.remove('hidden'); desenhaZonas(); };
+  img.src = `/api/cameras/${camId}/snapshot?stream=${cam.detectStream != null ? cam.detectStream : 1}&t=${Date.now()}`;
+  zoneModal.classList.remove('hidden');
+  desenhaZonas();
+}
+$('#btnZonas').addEventListener('click', () => {
+  const id = $('#camForm').id.value;
+  if (id) { camModal.classList.add('hidden'); openZones(id); }
+});
+function zoneCtx() {
+  const cv = $('#zoneCanvas'), st = $('.zone-stage');
+  cv.width = st.clientWidth || 640;
+  cv.height = st.clientHeight || Math.round((st.clientWidth || 640) * 9 / 16);
+  return cv.getContext('2d');
+}
+function desenhaZonas() {
+  const ctx = zoneCtx();
+  const { width: W, height: H } = ctx.canvas;
+  ctx.clearRect(0, 0, W, H);
+  const pinta = (pts, cor, fecha) => {
+    if (!pts.length) return;
+    ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(p[0] * W, p[1] * H) : ctx.moveTo(p[0] * W, p[1] * H));
+    if (fecha) ctx.closePath();
+    ctx.strokeStyle = cor; ctx.lineWidth = 2; ctx.stroke();
+    if (fecha) { ctx.fillStyle = cor.replace('rgb', 'rgba').replace(')', ',.18)'); ctx.fill(); }
+    pts.forEach(p => { ctx.beginPath(); ctx.arc(p[0] * W, p[1] * H, 4, 0, 7); ctx.fillStyle = cor; ctx.fill(); });
+  };
+  zonas.forEach(z => {
+    pinta(z.points, 'rgb(59,130,246)', true);
+    const p = z.points[0];
+    ctx.fillStyle = '#fff'; ctx.font = '13px system-ui';
+    ctx.fillText(z.name, p[0] * W + 6, p[1] * H - 6);
+  });
+  pinta(emCurso, 'rgb(245,158,11)', false);
+  // resultado do "testar agora": caixa da pessoa + o pé, que é o que decide a zona
+  zoneBoxes.forEach(b => {
+    ctx.strokeStyle = 'rgb(34,197,94)'; ctx.lineWidth = 2;
+    ctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
+    ctx.beginPath(); ctx.arc((b.x + b.w / 2) * W, (b.y + b.h) * H, 5, 0, 7);
+    ctx.fillStyle = 'rgb(34,197,94)'; ctx.fill();
+  });
+  $('#zoneCanvas').title = 'Cantos perto da borda grudam nela: a pessoa mais perto da câmera tem os pés no limite do quadro.';
+  $('#zoneList').innerHTML = zonas.map((z, i) =>
+    `<span class="chip zona">${escapeHtml(z.name)} <b data-rmzone="${i}">✕</b></span>`).join('')
+    || '<span class="small muted">Sem zona: a câmera inteira gera alerta.</span>';
+}
+// Canto perto da borda gruda NA borda. Sem isto, uma zona desenhada "até
+// embaixo" para em 0,97 e a pessoa mais perto da câmera — cujos pés ficam
+// exatamente na borda de baixo do quadro, ou abaixo dela — não conta. É o caso
+// mais comum numa câmera de portão, e o erro seria invisível: alerta nenhum.
+const GRUDA = 0.04;
+const naBorda = (v) => v < GRUDA ? 0 : v > 1 - GRUDA ? 1 : v;
+$('#zoneCanvas').addEventListener('click', e => {
+  const r = e.target.getBoundingClientRect();
+  emCurso.push([naBorda((e.clientX - r.left) / r.width), naBorda((e.clientY - r.top) / r.height)]);
+  desenhaZonas();
+});
+$('#btnZoneUndo').addEventListener('click', () => { emCurso.pop(); desenhaZonas(); });
+$('#btnZoneDone').addEventListener('click', () => {
+  if (emCurso.length < 3) return alert('Uma zona precisa de pelo menos 3 cantos.');
+  zonas.push({ id: 'z' + (zonas.length + 1), name: $('#zoneName').value.trim() || `zona ${zonas.length + 1}`, points: emCurso });
+  emCurso = []; $('#zoneName').value = '';
+  desenhaZonas();
+});
+$('#zoneList').addEventListener('click', e => {
+  const i = e.target.dataset.rmzone;
+  if (i != null) { zonas.splice(+i, 1); desenhaZonas(); }
+});
+$('#btnZoneSave').addEventListener('click', async () => {
+  const r = await api(`cameras/${zoneCamId}/zones`, { method: 'POST', body: JSON.stringify({ zones: zonas }) });
+  if (r.error) return alert(r.error);
+  toast('Zonas salvas');
+  zoneModal.classList.add('hidden');
+  refresh();
+});
+$('#btnZoneTest').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  $('#zoneOut').textContent = 'olhando a câmera agora…';
+  try {
+    const r = await api(`detect/test/${zoneCamId}`, { method: 'POST' });
+    if (r.error) { $('#zoneOut').textContent = r.error; return; }
+    zoneBoxes = (r.pessoas || []).map(p => p.box);
+    $('#zoneImg').src = `/api/cameras/${zoneCamId}/snapshot?stream=1&t=${Date.now()}`;
+    const dentro = (r.pessoas || []).filter(p => p.zone).length;
+    $('#zoneOut').textContent = !r.pessoas.length ? 'nenhuma pessoa no quadro agora'
+      : `${r.pessoas.length} pessoa(s) no quadro, ${zonas.length ? `${dentro} dentro de alguma zona` : 'sem zonas definidas'}`;
+    desenhaZonas();
+  } finally { e.target.disabled = false; }
+});
+$$('[data-close-zone]').forEach(b => b.addEventListener('click', () => zoneModal.classList.add('hidden')));
+window.addEventListener('resize', () => { if (!zoneModal.classList.contains('hidden')) desenhaZonas(); });
+
+// =============================================================================
+//  NAVEGAÇÃO E ESTADO VISUAL  (só apresentação; nada de regra de negócio aqui)
+// =============================================================================
+
+// ---- abas do celular --------------------------------------------------------
+// Em ≤900px a lateral deixa de ser lateral e cada seção vira uma aba. No desktop
+// as quatro ficam visíveis ao mesmo tempo e estes botões nem aparecem — por isso
+// a troca mexe só em classe, sem esconder nada por JS em tela grande.
+const ABA_PADRAO = 'cameras';
+function abrirAba(qual) {
+  $$('.pane').forEach(p => p.classList.toggle('ativo', p.dataset.pane === qual));
+  $$('.tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === qual)));
+  try { localStorage.setItem('nvr.aba', qual); } catch (_) {}
+  window.scrollTo(0, 0);
+}
+$('.tabbar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (b) abrirAba(b.dataset.tab);
+});
+(() => {
+  let salva = ABA_PADRAO;
+  try { salva = localStorage.getItem('nvr.aba') || ABA_PADRAO; } catch (_) {}
+  abrirAba($$('.pane').some(p => p.dataset.pane === salva) ? salva : ABA_PADRAO);
+})();
+
+// ---- grupos colapsáveis lembram o estado ------------------------------------
+$$('details.grupo').forEach(d => {
+  const chave = `nvr.grupo.${d.id}`;
+  try { const v = localStorage.getItem(chave); if (v !== null) d.open = v === '1'; } catch (_) {}
+  d.addEventListener('toggle', () => {
+    try { localStorage.setItem(chave, d.open ? '1' : '0'); } catch (_) {}
+  });
+});
+
+// ---- menu do header (só existe em ≤600px) -----------------------------------
+const menuPop = $('#hdrMenuPop');
+$('#btnMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const aberto = menuPop.classList.toggle('aberto');
+  $('#btnMenu').setAttribute('aria-expanded', String(aberto));
+});
+document.addEventListener('click', (e) => {
+  if (!menuPop.classList.contains('aberto')) return;
+  if (e.target.closest('.hdr-menu')) return;
+  menuPop.classList.remove('aberto');
+  $('#btnMenu').setAttribute('aria-expanded', 'false');
+});
+
+// ---- esqueleto enquanto o primeiro /api/state não volta ---------------------
+// Área preta vazia parece defeito; um esqueleto diz "está vindo".
+(function esqueleto() {
+  if (state) return;   // o primeiro refresh já chegou: nada de apagar a tela
+  $('#stats').innerHTML = Array.from({ length: 4 }, () =>
+    '<div class="metric"><div class="rot skel linha" style="width:60%"></div>' +
+    '<div class="val skel linha" style="width:45%;height:26px"></div></div>').join('');
+  $('#cameras').innerHTML = Array.from({ length: 2 }, () =>
+    '<div class="cam"><div class="thumb skel"></div><div class="body">' +
+    '<div class="name skel linha" style="width:55%"></div>' +
+    '<div class="meta skel linha" style="width:75%"></div>' +
+    '<div class="meta skel linha" style="width:40%"></div></div></div>').join('');
+})();
+
+
+// ---- tema: segue o sistema, com troca manual --------------------------------
+// Os tokens já existem para os dois temas; aqui só se escolhe qual vale.
+const TEMAS = ['auto', 'claro', 'escuro'];
+const ROTULO_TEMA = { auto: '🌓 Tema: automático', claro: '☀️ Tema: claro', escuro: '🌙 Tema: escuro' };
+function aplicaTema(t) {
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t === 'claro' ? 'light' : 'dark');
+  $('#btnTema').textContent = ROTULO_TEMA[t];
+  try { localStorage.setItem('nvr.tema', t); } catch (_) {}
+}
+$('#btnTema').addEventListener('click', () => {
+  let atual = 'auto';
+  try { atual = localStorage.getItem('nvr.tema') || 'auto'; } catch (_) {}
+  aplicaTema(TEMAS[(TEMAS.indexOf(atual) + 1) % TEMAS.length]);
+});
+(() => {
+  let t = 'auto';
+  try { t = localStorage.getItem('nvr.tema') || 'auto'; } catch (_) {}
+  aplicaTema(TEMAS.includes(t) ? t : 'auto');
+})();
