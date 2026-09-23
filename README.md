@@ -19,9 +19,12 @@ Sem dependências além do ffmpeg. Feito para **Windows** (Tarefas Agendadas).
 > do tempo de quadros para navegar nas gravações. Veja [painel/README.md](painel/README.md).
 >
 > **Alertas**: o servidor avisa quando aparece **gente** (alarme da câmera →
-> confirmação por YOLO → zona), quando a câmera fica **cega**, e quem **chegou ou
-> saiu de casa** (pelo celular no Wi-Fi, não por rosto). O aviso chega no celular
-> por Web Push, com a foto e a pessoa circulada. Veja
+> confirmação por YOLO → zona → triagem), quando a câmera fica **cega**, e quem
+> **chegou ou saiu de casa** (pelo celular no Wi-Fi, não por rosto). O aviso chega
+> no celular por Web Push, com a foto e a pessoa circulada. A **triagem** decide o
+> que merece virar alerta (confiança, tamanho da pessoa no quadro, permanência,
+> teto por hora); o que ela deixa de fora continua gravado e fica em
+> **Alertas → Tudo**, com o motivo. Veja
 > [web/README.md](web/README.md#alertas-pessoa-detectada-e-quem-está-em-casa).
 
 ## Como funciona
@@ -64,6 +67,15 @@ Sem dependências além do ffmpeg. Feito para **Windows** (Tarefas Agendadas).
    ```
 
 Pronto. As gravações aparecem em `%OUT_BASE%\<nome_da_camera>\`.
+
+## Licença
+
+**AGPL-3.0.** O detector de pessoas usa o YOLO11 da Ultralytics, que é AGPL-3.0, e
+o projeto acompanha. Na prática: pode usar, modificar e distribuir à vontade; se
+você oferecer uma versão **modificada** para outras pessoas usarem pela rede,
+precisa oferecer o código dela também (o painel já tem o link "Código-fonte" no
+menu para isso). As versões até o commit `a088fcc` foram publicadas sob MIT e
+continuam valendo assim para quem as pegou.
 
 ## Descobrir a URL RTSP / credenciais
 

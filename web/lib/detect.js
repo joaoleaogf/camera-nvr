@@ -47,6 +47,7 @@ class Detector {
     this.cams = new Map();   // camId -> estado
     this.analisando = 0;
     this.fila = [];
+    this.ativa = () => true;   // privacidade: quem decide se a camera pode olhar agora
   }
 
   start() {
@@ -69,7 +70,7 @@ class Detector {
     const cfg = this.getConfig();
     const querem = new Set();
     for (const cam of cfg.cameras) {
-      const modo = this._modo(cam);
+      const modo = this.ativa(cam) ? this._modo(cam) : 'off';
       if (modo === 'off') continue;
       querem.add(cam.id);
       const st = this.cams.get(cam.id);
@@ -339,7 +340,10 @@ class Detector {
         text: `${quantas === 1 ? 'Pessoa' : quantas + ' pessoas'} · ${onde}`,
         meta: { motivo, boxes: valem.map(p => p.box) }
       });
-      if (novo) this.log('detect', `${cam.id}: ${ev.text} (${motivo})`);
+      // o registro do PC conta a mesma historia do painel: o que virou alerta e
+      // o que a triagem deixou so na auditoria (com o motivo)
+      const fora = ev.triagem && ev.triagem.passa === false ? ` -- so no registro: ${ev.triagem.motivo}` : '';
+      if (novo || fora) this.log('detect', `${cam.id}: ${ev.text} (${motivo})${fora}`);
       return { pessoas: comZona, ev, novo };
     } catch (e) {
       this.log('detect', `${camId}: falhou ao analisar (${e.message})`);

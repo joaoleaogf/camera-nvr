@@ -165,7 +165,13 @@ class Presence {
 
     this._reconciliar(agora);
     this._salvar();
+    // quem quiser saber o que a rede mostrou agora (ex.: reencontrar camera
+    // que mudou de IP) recebe a lista crua desta varredura
+    if (this.aoVarrer) { try { this.aoVarrer(vistos); } catch (e) { this.log('presenca', e.message); } }
     this.primeiraVarredura = false;
+    // depois de saber quem esta em casa (e nao antes: a primeira varredura so
+    // conta depois desta linha)
+    if (this.depoisDaVarredura) { try { this.depoisDaVarredura(); } catch (e) { this.log('presenca', e.message); } }
     return this.state();
   }
 
@@ -229,6 +235,17 @@ class Presence {
     // pessoa removida da configuracao nao fica presa em casa para sempre
     const ids = new Set(pessoas.map(p => p.id));
     for (const id of this.emCasa.keys()) if (!ids.has(id)) this.emCasa.delete(id);
+  }
+
+  // A casa esta vazia? true/false, ou null quando nao da para saber: antes da
+  // primeira varredura (logo depois de o servidor subir) ou sem nenhum morador
+  // com aparelho cadastrado. Quem usa decide o que fazer com o "nao sei" -- para
+  // aviso, o certo e avisar (melhor um aviso a mais que um ladrao a menos).
+  casaVazia() {
+    if (this.primeiraVarredura || !this.ultimaVarredura) return null;
+    const comAparelho = (this.getConfig().people || []).filter(p => (p.macs || []).length);
+    if (!comAparelho.length) return null;
+    return !comAparelho.some(p => this.emCasa.has(p.id));
   }
 
   // `completo` = pedido da rede de casa. De fora nao vao MAC nem a lista de

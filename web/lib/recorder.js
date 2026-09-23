@@ -24,6 +24,13 @@ class Recorder {
     this.procs = new Map();   // camId -> { proc, since, restarts, lastExit, alive, gravado, fails }
     this.running = false;
     this.timers = new Map();  // camId -> timer do proximo restart
+    // Ultima vez que cada camera gravou de fato (progresso subiu). Sobrevive as
+    // trocas de ffmpeg: e o que o monitor de saude usa para "sem sinal ha 5 min".
+    this.gravouEm = new Map();
+    this.ligadoEm = 0;
+    this.ativadaEm = new Map();   // camId -> quando voltou a dever gravar (fim da privacidade)
+    // Quem decide se a camera deve gravar agora (privacidade). Padrao: todas.
+    this.ativa = () => true;
     this.watchdog = setInterval(() => this._checkStalled(), WATCHDOG_MS);
     if (this.watchdog.unref) this.watchdog.unref();
   }
@@ -33,6 +40,7 @@ class Recorder {
   start() {
     if (this.running) return;
     this.running = true;
+    this.ligadoEm = Date.now();
     this.log('rec', 'motor de gravacao iniciado');
     this.sync();
   }
@@ -53,7 +61,10 @@ class Recorder {
   sync() {
     if (!this.running) return;
     const cfg = this.getConfig();
-    const wanted = new Set(cfg.cameras.map(c => c.id));
+    const wanted = new Set(cfg.cameras.filter(c => this.ativa(c)).map(c => c.id));
+    const agora = Date.now();
+    for (const id of wanted) if (!this.ativadaEm.has(id)) this.ativadaEm.set(id, agora);
+    for (const id of [...this.ativadaEm.keys()]) if (!wanted.has(id)) this.ativadaEm.delete(id);
     // encerra gravacoes de cameras removidas
     for (const [id, s] of this.procs) {
       if (!wanted.has(id)) { try { s.proc.kill('SIGKILL'); } catch (_) {} this.procs.delete(id); }
@@ -62,6 +73,7 @@ class Recorder {
       if (!wanted.has(id)) { clearTimeout(t); this.timers.delete(id); }
     }
     for (const cam of cfg.cameras) {
+      if (!wanted.has(cam.id)) continue;
       if (!this.procs.has(cam.id) && !this.timers.has(cam.id)) this._spawn(cfg, cam);
     }
   }
@@ -78,6 +90,19 @@ class Recorder {
     // cameras que estavam no intervalo de espera voltam a tentar ja
     for (const [id, t] of this.timers) { clearTimeout(t); this.timers.delete(id); }
     this.sync();
+  }
+
+  // Religa uma camera so (ex.: o IP dela mudou). As outras seguem gravando.
+  reiniciar(camId, motivo) {
+    if (!this.running) return;
+    const s = this.procs.get(camId);
+    const t = this.timers.get(camId);
+    if (t) { clearTimeout(t); this.timers.delete(camId); }
+    if (s) {
+      s.fails = 0;
+      this.log('rec', `reiniciando ${camId}${motivo ? ' (' + motivo + ')' : ''}`);
+      try { s.proc.kill('SIGKILL'); } catch (_) {}
+    } else this.sync();
   }
 
   _spawn(cfg, cam) {
@@ -114,7 +139,7 @@ class Recorder {
         const m = /^out_time_us=(\d+)/.exec(l);
         if (!m) continue;
         const us = Number(m[1]);
-        if (us > state.gravado) { state.gravado = us; state.alive = Date.now(); }
+        if (us > state.gravado) { state.gravado = us; state.alive = Date.now(); this.gravouEm.set(cam.id, state.alive); }
       }
     });
     proc.stdout.on('error', () => {});
@@ -137,7 +162,7 @@ class Recorder {
         this.timers.delete(cam.id);
         if (!this.running) return;
         const c2 = this.getConfig().cameras.find(x => x.id === cam.id);
-        if (!c2) return;
+        if (!c2 || !this.ativa(c2)) return;
         this._spawn(this.getConfig(), c2);
         const s = this.procs.get(cam.id);
         if (s) { s.restarts = cur.restarts + 1; s.fails = fails; }
@@ -158,6 +183,14 @@ class Recorder {
       s.alive = now; // nao repete o aviso enquanto o processo nao morre
       try { s.proc.kill('SIGKILL'); } catch (_) {}
     }
+  }
+
+  // Desde quando a camera nao grava (ms), ou 0 se esta gravando. Conta a partir
+  // de quando o motor ligou, para uma camera que nunca gravou tambem aparecer.
+  semGravarHa(camId) {
+    if (!this.running || !this.ativadaEm.has(camId)) return 0;   // parada de proposito
+    const ultimo = Math.max(this.gravouEm.get(camId) || 0, this.ligadoEm, this.ativadaEm.get(camId));
+    return Math.max(0, Date.now() - ultimo);
   }
 
   status() {

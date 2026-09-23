@@ -39,26 +39,17 @@ Não precisa de placa de vídeo: o detector roda na CPU e custa, medido, uns 30%
 
 ## 1. Coloque as câmeras na rede
 
-Instale as câmeras pelo app delas (iCSee ou Yoosee), no mesmo Wi-Fi do PC. Depois:
-
-- **Descubra o IP de cada uma.** O jeito mais confiável é procurar quem responde na
-  porta 554 (RTSP) na sua rede. No app do roteador também aparece.
-- **Fixe o IP** no roteador (reserva de DHCP). Se a câmera trocar de IP depois de
-  uma queda de luz, a gravação para.
-- **A senha certa:**
+Instale as câmeras pelo app delas (iCSee ou Yoosee), no mesmo Wi-Fi do PC. Você
+**não** precisa descobrir o IP: o painel acha as câmeras sozinho (passo 3). O que
+você precisa saber é **a senha certa:**
   - **Xiongmai / iCSee:** é a **senha do dispositivo** que você definiu no app
     (usuário `admin` por padrão) — **não** é a senha da sua conta/e-mail do app.
   - **Yoosee:** ative o modo **NVR** da câmera no app e defina uma senha.
     Usuário: `admin`.
 
-Para testar antes de seguir, abra no VLC (Mídia › Abrir fluxo de rede):
-
-```
-Xiongmai: rtsp://admin:SENHA@IP:554/user=admin_password=SENHA_channel=1_stream=1.sdp?real_stream
-Yoosee:   rtsp://admin:SENHA@IP:554/onvif2
-```
-
-Se abriu a imagem, a câmera está pronta.
+Também não precisa fixar o IP no roteador: o painel guarda o MAC de cada câmera
+e, se o roteador trocar o IP dela depois de uma queda de luz, reencontra e religa
+a gravação sozinho.
 
 ## 2. Instale o programa
 
@@ -82,9 +73,20 @@ Se abriu a imagem, a câmera está pronta.
 
 ## 3. Cadastre as câmeras e deixe gravando 24/7
 
-No painel, **+ Adicionar câmera**: nome, IP, modelo, usuário e senha. Deixe
-**Stream gravação = SD** para começar (HD de uma câmera Wi-Fi come ~10 GB por dia).
-Em alguns minutos o card mostra "gravando" e o tamanho crescendo.
+No painel, **+ Adicionar câmera**. O assistente faz o resto em três passos:
+
+1. **Procurar** — em uns 4 segundos aparecem as câmeras da sua rede, com o modelo
+   já identificado. As que já estão cadastradas aparecem apagadas.
+2. **Senha** — escolha a câmera, dê um nome e digite a senha. **Testar** conecta na
+   câmera e, se a senha estiver certa, **mostra a imagem dela ali mesmo**. Se
+   estiver errada, diz — e diz se é a senha errada ou a câmera que não respondeu.
+3. **Pronto** — ela já começa a gravar (em SD: HD de uma câmera Wi-Fi come ~10 GB
+   por dia), e o assistente oferece desenhar a zona de alerta.
+
+Teste uma vez por clique e com calma: vários erros de senha seguidos **bloqueiam**
+o usuário da câmera por alguns minutos.
+
+Se a sua câmera não aparecer, **Não achei — digitar o IP** abre o cadastro manual.
 
 Em **Gravação**, ajuste:
 
@@ -270,8 +272,10 @@ que pode ser publicado na Vercel — veja [painel/README.md](../painel/README.md
 
 | Sintoma | Causa provável | O que fazer |
 |---|---|---|
-| Gravação parou | PC suspendeu, disco cheio, câmera trocou de IP | Veja **Registro** no painel; desative a suspensão; fixe o IP |
-| Card diz "offline" | Senha errada ou câmera fora da rede | Teste a URL RTSP no VLC |
+| Gravação parou | PC suspendeu ou disco cheio | Veja **Registro** no painel; desative a suspensão |
+| Câmera mudou de IP | Queda de luz, roteador | Nada: o painel reencontra pelo MAC em até 1 min e registra o evento |
+| Card diz "offline" | Senha errada ou câmera fora da rede | **Editar** › confira a senha; veja se ela aparece no **+ Adicionar câmera** |
+| Câmera não aparece no assistente | Outra rede, desligada, ou modelo que não responde | Confira o Wi-Fi dela; use **Não achei — digitar o IP** |
 | "modelo indisponível" | Faltou `npm install` ou o `.onnx` | Veja o passo 4 |
 | Alerta não chega, "nenhuma pessoa vista ainda" | Detector não enxerga | Confira a linha do card; **Testar agora** na zona |
 | Pessoa vista, mas sem alerta | O pé está fora da zona | Redesenhe a zona (até a borda de baixo) |

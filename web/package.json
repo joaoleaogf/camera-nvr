@@ -10,7 +10,7 @@
     "node": ">=18"
   },
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "optionalDependencies": {
     "onnxruntime-node": "^1.19.2"
   }

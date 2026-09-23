@@ -166,7 +166,8 @@ class Push {
     const cfg = this.getConfig();
     const q = cfg.notify && cfg.notify.quiet;
     if (!q || !q.from || !q.to) return false;
-    if (tipo === 'person' || tipo === 'tamper') return false;
+    // o que e seguranca continua valendo de madrugada
+    if (['person', 'tamper', 'offline', 'online', 'portao'].includes(tipo)) return false;
     const agora = new Date();
     const min = agora.getHours() * 60 + agora.getMinutes();
     const [hf, mf] = String(q.from).split(':').map(Number);
@@ -177,6 +178,7 @@ class Push {
 
   quer(tipo) {
     const n = (this.getConfig().notify || {});
+    if (tipo === 'online') tipo = 'offline';   // "voltou" segue a mesma chave de "caiu"
     if (n[tipo] === false) return false;
     if (n[tipo] === true) return !this._mudo(tipo);
     return tipo === 'person' || tipo === 'tamper' ? !this._mudo(tipo) : false;

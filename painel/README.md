@@ -1,9 +1,18 @@
 # camera-nvr · painel remoto (Vercel)
 
-Site estático (HTML, CSS e um módulo JS — sem build, sem framework) que fala com o
-servidor do PC de casa pelo Cloudflare Tunnel. É o painel de **ver**: ao vivo,
-controles da câmera e gravações. Quem **configura** o NVR é o painel local
-(`web/public`, na porta 8080).
+Site estático (HTML, CSS e módulos JS — sem build, sem framework). É **a** tela do
+NVR, servida de dois lugares com o mesmo código:
+
+- pela **Vercel** (`cameras.joaoleao.fun`), com o hub e o login do Google, falando com
+  o PC de casa pelo Cloudflare Tunnel;
+- pelo **próprio gravador** (`http://IP-DO-PC:8080`), em casa, sem internet — o
+  servidor marca a página (`<html data-local="1">`) e ela usa a API da mesma origem.
+  Só os arquivos de tela saem de lá (lista fixa no `server.js`); `api/` e `scripts/`
+  são do hub e nunca são servidos pelo gravador.
+
+Ao vivo, gravações e alertas para todos; **Ajustes** (`ajustes.js`, carregado só quando
+o dono abre a aba) para configurar. O hls.js vem de `vendor/`, não de CDN, para as
+gravações tocarem em casa sem internet.
 
 ```
 vercel deploy --prod      # dentro de painel/
@@ -61,13 +70,33 @@ PC (como ele funciona está em [web/README.md](../web/README.md)). Ela tem três
 pedaços:
 
 - **Em casa agora** — os moradores, aceso quem está. Vem da varredura de Wi-Fi do
-  servidor, não das câmeras. Quem *cadastra* morador é o painel local — inclusive
-  porque o botão “É este aparelho” precisa que o celular fale direto com o PC,
-  pela rede de casa.
+  servidor, não das câmeras. Morador se cadastra em **Ajustes → Moradores**; o botão
+  “É este aparelho” só funciona com o celular no Wi-Fi de casa, falando direto com o
+  PC (`http://IP-DO-PC:8080`).
 - **Avisos neste aparelho** — liga/desliga o Web Push deste celular.
 - **Últimos alertas** — o feed, com a foto do momento e a pessoa já circulada.
   As fotos vêm pelo token de mídia no caminho da URL, porque um `<img>` de outra
   origem não manda o cookie da sessão.
+
+### Alertas × Tudo
+
+O feed tem dois modos, e é o que separa *me avisa* de *deixa eu conferir*:
+
+- **Alertas** — só o que passou na triagem do gravador. É esta lista que tem o
+  número vermelho e que corresponde ao que tocou o celular.
+- **Tudo** — a auditoria: cada quadro que virou registro, inclusive o que ficou de
+  fora, com o motivo embaixo do título (“confiança de 56% — o mínimo é 70%”). O
+  número ao lado do botão é quanto a triagem cortou nas últimas 24 h; sem ele
+  ninguém descobriria que há o que conferir.
+
+Três cuidados que valem lembrar ao mexer nesta parte:
+
+- Na auditoria o painel **não marca nada como lido**: quem foi só conferir o que
+  ficou de fora não pode zerar o número vermelho de quem ainda não viu os alertas.
+- A **regra da triagem entra na chave da sessão**, senão oito cortes seguidos por
+  “confiança baixa” se juntariam com o alerta de verdade que aconteceu no meio.
+- No cartão de sessão o motivo aparece **pela regra** (“confiança baixa”), não pelo
+  número de um dos itens — cada número aparece ao abrir a lista.
 
 ### Instalar como app
 

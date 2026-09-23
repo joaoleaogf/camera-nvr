@@ -34,72 +34,66 @@ O `install-web.ps1` **remove as tarefas antigas** (`CameraRecorder`/`CameraClean
 e registra a tarefa única **`CameraNVR`**, que sobe o servidor (que grava, limpa e
 serve o painel).
 
-## O que dá para fazer no painel
+## A tela
 
-| Recurso | Onde |
-|---|---|
-| Iniciar / parar gravação (sync) | botões no topo |
-| Retenção (dias) e pasta destino | Configurações |
-| Duração do segmento, caminho do ffmpeg | Configurações |
-| Senha do painel (opcional) | Configurações |
-| Adicionar / editar / remover câmera | card da câmera / “Adicionar câmera” |
-| Ver ao vivo (H.264 sob demanda) | botão “Ao vivo” no card / “Ver todas ao vivo” |
-| Uso de disco, nº de arquivos, última gravação | cabeçalho / cards |
-| Limpar antigos agora | Configurações |
-| Ver os alertas (pessoa, chegada/saída, câmera cega) | **Alertas**, abaixo das câmeras |
-| Câmera que só registra, sem tocar o celular | “Avisar no celular”, no card da câmera |
-| Desenhar as zonas de alerta de cada câmera | card da câmera → “Zonas de alerta…” |
-| Cadastrar moradores e ver quem está em casa | **Quem está em casa** |
-| Ligar os avisos no celular e escolher o que notifica | **Avisos no celular** |
-| Modelo de detecção, sensibilidade, varredura da rede | **Detecção** |
+É **uma só**, a mesma nas duas portas: o gravador serve a pasta [`painel/`](../painel)
+em `http://IP-DO-PC:8080` (em casa, sem internet e sem hub), e a Vercel serve a mesma
+pasta em `cameras.joaoleao.fun` (de fora, com login do Google). Servida pelo gravador,
+a página vem marcada como local e fala com a API da mesma origem.
 
-## Como o “ao vivo” funciona
+| Aba | Para quê | Quem vê |
+|---|---|---|
+| **Ao vivo** | uma câmera em tela cheia, ou **todas** (botão de grade, até 4); mover, luz, falar | todos |
+| **Gravações** | linha do tempo arrastável, 1–8×, baixar arquivo | dono e morador |
+| **Alertas** | quem está em casa, saúde das câmeras, alertas agrupados por sessão, clipe para compartilhar | dono e morador |
+| **Ajustes** | câmeras (assistente, zonas), moradores, avisos, IA, gravação, detecção, acesso, registro | só o dono |
 
-As câmeras entregam **H.265**, que o navegador não toca direto. Ao abrir “Ao vivo”,
-o servidor transcodifica para **H.264 HLS** sob demanda e **encerra o ffmpeg sozinho**
-~15 s depois que você fecha. A gravação continua em `copy` (sem recodificar) o tempo
-todo. Latência ~2–4 s; o primeiro quadro leva ~3–6 s (mais em HD).
-
-Cada qualidade tem **sua própria sessão** de transcodificação: dois clientes podem
-assistir a mesma câmera em HD e SD ao mesmo tempo sem brigar pela mesma sessão.
-Custo medido: **~1,5 núcleo por câmera em HD**; em SD (800×448) é bem menor — prefira
-SD quando estiver vendo várias ao mesmo tempo.
-
-## O player
-
-Um player só, em dois formatos, com **até 4 câmeras lado a lado**:
-
-- **Teatro** — ocupa a tela toda.
-- **Mini** — janelinha flutuante, **arrastável e redimensionável**, que fica por cima
-  do painel; dá para mexer nas configurações enquanto assiste. Posição e tamanho
-  ficam salvos.
-
-Controles:
-
-| Ação | Como |
-|---|---|
-| Abrir / fechar uma câmera | botão no card, ou os *chips* na barra do player |
-| Abrir todas de uma vez | “Ver todas ao vivo” |
-| Alternar teatro ↔ mini | botão **Mini/Teatro** ou tecla **T** |
-| Tela cheia | botão **⛶** ou tecla **F** |
-| Preencher (corta bordas em vez de deixar barra preta) | botão **Preencher** ou tecla **P** |
-| Só uma câmera (solo) | **duplo clique** no vídeo, ou o **⤢** da tile |
-| Qualidade por câmera | botões **SD** / **HD** na tile |
-| Fechar o player | **✕** ou **Esc** |
-
-Se o stream congelar ou cair, a tile reconecta sozinha (e mostra “sem sinal · clique
-para tentar de novo” quando desiste).
+Os números de manutenção (disco, arquivos, retenção) moram em **Ajustes → Gravação**;
+na tela de uso só aparecem quando há problema (disco perto do mínimo, câmera sem sinal).
 
 ### Link direto (monitor de parede)
 
-O player abre pela URL, útil para deixar num segundo monitor:
-
 ```
-http://IP-DO-PC:8080/#live=cam1_239,cam2_251&mode=theater&fill=1
+http://IP-DO-PC:8080/#mosaico
 ```
 
-`live` = ids das câmeras separados por vírgula · `mode` = `theater` ou `mini` ·
-`fill=1` = preencher a tela.
+Abre o ao vivo com todas as câmeras lado a lado (SD). `#gravacoes`, `#alertas` e
+`#ajustes` abrem as outras abas.
+
+## Adicionar câmera sem saber o IP
+
+**+ Adicionar câmera** abre um assistente que acha as câmeras da rede sozinho.
+Três fontes, porque nenhuma sozinha pega tudo:
+
+| fonte | como | o que achou nesta casa |
+|---|---|---|
+| **DVRIP** | broadcast na porta 34569 (é como o app iCSee acha as câmeras) | as duas Xiongmai, com IP, MAC, número de série e nome |
+| **ONVIF** | WS-Discovery em multicast | ninguém — a Yoosee não responde |
+| **portas** | os aparelhos da tabela ARP testados na 554, 34567, 5000, 8899 | as três, inclusive a Yoosee |
+
+O modelo sai das portas: 34567 aberta é Xiongmai; 5000/8899 sem 34567 é o perfil
+Yoosee. Medido: **3 câmeras entre 21 aparelhos da rede em ~3,5 s**, 8 de 8 buscas
+completas.
+
+Dois detalhes que custaram medição:
+
+- **Wi-Fi de câmera tem picos de ~1 s.** A porta responde em poucos ms, mas uma
+  tentativa única de 700 ms perdia a Yoosee numa busca sim, noutra não. Agora há
+  uma segunda tentativa, só em timeout (porta recusada responde na hora).
+- **Portas em paralelo, e junto com o broadcast.** Testadas uma a uma, um celular
+  que ignora a 554 custava 4 portas × todas as tentativas, e a busca levava 22 s.
+
+**Testar** faz uma tentativa só por clique: na Xiongmai, o login DVRIP diz na hora
+se a senha está errada (`Ret=203`); depois um quadro do RTSP prova que o NVR vai
+conseguir gravar, e volta como foto para o assistente. Várias senhas erradas
+seguidas bloqueiam o usuário em alguns firmwares — por isso nada de tentar sozinho.
+
+### A câmera que muda de IP
+
+Toda varredura de presença (de minuto em minuto) já lê a tabela ARP. O servidor
+aproveita: câmera sem MAC cadastrado **aprende** o MAC do IP dela, e câmera cujo MAC
+aparece em **outro** IP (o roteador trocou depois de uma queda de luz) é atualizada
+e religada — só ela, as outras seguem gravando. Nenhum pacote extra na rede.
 
 ## Modelos de câmera
 
@@ -237,6 +231,38 @@ um seria uma notificação. No portão isso é exatamente o que se quer; na cozi
 vira spam em dois dias e você desliga tudo. O padrão é avisar — desmarque nas
 internas.
 
+### Triagem: o que vira alerta
+
+Uma câmera de portão apontada para a rua registra o dia inteiro: gente passando na
+calçada, o vizinho lavando o carro, um poste que o modelo achou que era pessoa com
+56% de certeza. Tudo isso **é gravado** — mas nada disso precisa acordar ninguém.
+
+A triagem é o filtro entre *detectar* e *alertar*. Quem passa vai para a aba
+**Alertas**, conta no número vermelho e toca o celular; quem não passa fica no
+registro e aparece em **Alertas → Tudo**, com o motivo escrito ao lado. Nada é
+apagado: a auditoria é a lista inteira, e é dela que se descobre qual número mexer.
+
+As regras ficam em **Ajustes → Detecção → Triagem** e valem para alerta de pessoa
+(câmera cega, sem sinal e disco cheio passam sempre — são poucos e cada um importa):
+
+| Regra | Corta | Padrão |
+| --- | --- | --- |
+| **Confiança mínima** | “pessoa” com 56% de certeza — metade das vezes é um poste | 75% |
+| **Tamanho mínimo** | quem ocupa pouca altura do quadro: está na rua, não no portão | 12% |
+| **Tempo mínimo** | quem passa reto. Segura o aviso por esses segundos, então vem desligado | 0 s |
+| **Máximo por câmera por hora** | a enxurrada: passado o teto, o resto da hora vai só para a auditoria | 12 |
+
+Confiança aqui **não** é a mesma de *Detecção*: aquela (`detectMinScore`, 45%)
+decide o que o YOLO conta como pessoa e portanto o que vira **registro**; esta
+decide o que, dentre o que foi registrado, vira **alerta**.
+
+Quem foi barrado por “passou reto” ou por um quadro ruim pode ser **promovido**: o
+evento aberto cresce enquanto a pessoa continua no quadro, a triagem é refeita a
+cada atualização e, no momento em que passa, o alerta sobe e o celular toca. O
+contrário nunca acontece — um alerta que já tocou não volta para a auditoria.
+
+O teto por hora é contado em memória: reiniciar o servidor zera a conta da hora.
+
 ### Zonas
 
 O botão **“Zonas”** fica no próprio card da câmera (ao lado de “Ao vivo” e
@@ -349,11 +375,15 @@ o vídeo já ter ido. As fotos ficam em `events\snaps\` com teto de 512 MB.
   `/volume` `{volume}` · `/reboot`
 - `POST /api/cameras/:id/zones` `{zones: [{name, points: [[x,y], ...]}]}` — zonas em 0..1
   (o campo `notify` da câmera, em `POST /api/cameras`, separa registrar de avisar)
-- `GET /api/events?since=&limit=&cam=&type=` — alertas (mais novos primeiro)
+- `GET /api/events?since=&limit=&cam=&type=` — alertas (mais novos primeiro). Com
+  `tudo=1` vem a **auditoria**: também o que a triagem deixou de fora, cada um com
+  `triagem: { passa: false, regra, motivo }`
 - `GET /api/events/:foto/snap` — a foto do alerta, com a pessoa já circulada
 - `POST /api/events/seen` `{ids}` — marca como lidos (uma marca d'água, que sobrevive ao reinício)
 - `GET /api/detect/probe/:id` — o que o firmware da câmera sabe detectar
 - `POST /api/detect/test/:id` — analisa a câmera agora e devolve as pessoas com as caixas
+- `GET /api/discover` — câmeras encontradas na rede (~3,5 s), já casadas com as cadastradas
+- `POST /api/discover/test` `{ip, model, user, pass}` — testa a senha; devolve `{ok, erro, foto}` (foto em base64)
 - `GET /api/presence` · `POST /api/presence/scan` — quem está em casa
 - `POST /api/people` `{name, macs}` · `DELETE /api/people/:id`
 - `GET /api/push/key` · `POST /api/push/subscribe` · `/unsubscribe` · `/test`

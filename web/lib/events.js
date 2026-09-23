@@ -7,6 +7,12 @@
 // dispara o alarme da camera a cada poucos segundos, e sem isso o painel viraria
 // uma cachoeira de avisos identicos. O evento aberto so "cresce" (endT anda, a
 // contagem sobe) e notifica uma vez.
+//
+// Gravar e alertar sao coisas separadas: TUDO fica gravado aqui (a auditoria do
+// painel le esta mesma lista), mas cada evento passa pela triagem (`this.triar`,
+// ligada em server.js) e leva um `triagem: { passa, regra, motivo }`. Quem nao
+// passa fica so no registro -- nao vai para o feed, nao conta no numero vermelho
+// e nao toca o celular.
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
@@ -22,10 +28,15 @@ const MERGE_MS = {
   motion: 45000,
   arrival: 0,      // chegada/saida ja vem com histerese da presenca
   departure: 0,
-  note: 0
+  note: 0,
+  offline: 0, online: 0, disco: 0, resumo: 0, portao: 0
 };
 
 const nowDay = (t) => new Date(t).toLocaleDateString('sv');  // AAAA-MM-DD local
+// Passou na triagem? Evento antigo (gravado antes de a triagem existir) nao tem
+// o campo e conta como alerta -- o historico nao muda de sentido por causa de
+// uma versao nova.
+const passou = (e) => !e.triagem || e.triagem.passa !== false;
 
 class Events extends EventEmitter {
   constructor(getConfig, log) {
@@ -35,10 +46,15 @@ class Events extends EventEmitter {
     this.recent = [];          // mais novos no fim
     this.open = new Map();     // `${type}|${camId}|${zone}` -> evento aberto
     this.loaded = false;
-    // Ate quando o painel ja viu. Uma marca d'agua em vez de um campo por
-    // evento: cabe num arquivo minusculo e sobrevive ao reinicio do servidor
-    // (com um campo por evento, todo reinicio reacendia o contador de novos).
+    // Ate quando cada pessoa ja viu (chave: e-mail de quem entrou pelo hub, ou
+    // 'casa' para quem entrou pela senha/rede). Uma marca d'agua por pessoa em
+    // vez de um campo por evento: cabe num arquivo minusculo e sobrevive ao
+    // reinicio do servidor. `seenUntil` e a marca antiga, unica para todos:
+    // serve de ponto de partida para quem ainda nao tem a sua.
     this.seenUntil = 0;
+    this.lidosPor = {};
+    // (ev) => { passa, regra, motivo } -- quem liga isto e o server.js
+    this.triar = null;
   }
 
   dir() { return path.join(this.getConfig().outBase, 'events'); }
@@ -65,8 +81,11 @@ class Events extends EventEmitter {
     this.recent = [...porId.values()];
     this.recent.sort((a, b) => a.t - b.t);
     if (this.recent.length > MEM_MAX) this.recent = this.recent.slice(-MEM_MAX);
-    try { this.seenUntil = Number(JSON.parse(fs.readFileSync(this._marcaPath(), 'utf8')).seenUntil) || 0; }
-    catch (_) { this.seenUntil = 0; }
+    try {
+      const m = JSON.parse(fs.readFileSync(this._marcaPath(), 'utf8'));
+      this.seenUntil = Number(m.seenUntil) || 0;
+      this.lidosPor = (m.por && typeof m.por === 'object') ? m.por : {};
+    } catch (_) { this.seenUntil = 0; this.lidosPor = {}; }
     if (this.recent.length) this.log('evt', `${this.recent.length} eventos recentes carregados`);
   }
 
@@ -86,9 +105,18 @@ class Events extends EventEmitter {
       // a primeira foto costuma ser a melhor (a pessoa entrando no quadro);
       // so troca se ainda nao havia nenhuma
       if (!aberto.snap && dados.snap) aberto.snap = dados.snap;
+      // O evento cresceu: quem tinha sido barrado por "passou reto" ou por um
+      // quadro ruim pode ter virado alerta agora. So sobe -- um alerta que ja
+      // tocou o celular nao volta para a auditoria.
+      let promovido = false;
+      if (this.triar && aberto.triagem && aberto.triagem.passa === false) {
+        const nova = this.triar(aberto);
+        promovido = !!nova.passa;
+        aberto.triagem = nova;
+      }
       this._persistir(aberto, true);
-      this.emit('update', aberto);
-      return { ev: aberto, novo: false };
+      this.emit(promovido ? 'event' : 'update', aberto);
+      return { ev: aberto, novo: promovido };
     }
 
     const ev = {
@@ -103,6 +131,10 @@ class Events extends EventEmitter {
       text: dados.text || '',
       meta: dados.meta || null
     };
+    const extra = this.enriquecer && this.enriquecer(ev);
+    if (extra) ev.meta = Object.assign({}, ev.meta, extra);
+    // depois de enriquecer: a triagem olha o que o enriquecimento acrescentou
+    if (this.triar) ev.triagem = this.triar(ev);
     if (janela) this.open.set(chave, ev);
     this.recent.push(ev);
     if (this.recent.length > MEM_MAX) this.recent.shift();
@@ -149,29 +181,75 @@ class Events extends EventEmitter {
 
   // Eventos mais recentes primeiro. `since` (ms) traz so o que veio depois --
   // e como o painel se mantem atualizado sem baixar a lista toda.
-  list({ since, limit = 100, camId, type } = {}) {
+  //
+  // `tudo` e a auditoria: sem ele sai so o que passou na triagem, que e o que a
+  // aba de alertas mostra.
+  list({ since, limit = 100, camId, type, quem, tudo = false } = {}) {
+    const visto = this._visto(quem);
     let itens = this.recent;
+    if (!tudo) itens = itens.filter(passou);
     if (since) itens = itens.filter(e => e.endT > Number(since));
     if (camId) itens = itens.filter(e => e.camId === camId);
     if (type) itens = itens.filter(e => e.type === type);
     return itens.slice(-Math.max(1, Math.min(500, Number(limit) || 100)))
       .reverse()
-      .map(e => Object.assign({}, e, { seen: e.endT <= this.seenUntil }));
+      .map(e => Object.assign({}, e, { seen: e.endT <= visto }));
+  }
+
+  _visto(quem) {
+    const v = this.lidosPor[quem || 'casa'];
+    return v === undefined ? this.seenUntil : Number(v) || 0;
   }
 
   // Marca como lidos ate o evento mais novo da lista recebida (ou ate agora).
-  markSeen(ids) {
+  porId(id) { return this.recent.find(e => e.id === id) || null; }
+
+  // Acrescenta dados a um evento ja registrado (ex.: a descricao da IA, que
+  // chega segundos depois) e regrava a linha.
+  anotar(ev, campos) {
+    ev.meta = Object.assign({}, ev.meta, campos);
+    this._persistir(ev, true);
+    this.emit('update', ev);
+  }
+
+  // So vale para quem marcou: cada morador tem os seus lidos.
+  markSeen(ids, quem) {
     const alvo = new Set(ids || []);
     let ate = 0;
     for (const e of this.recent) if (alvo.has(e.id) && e.endT > ate) ate = e.endT;
-    this.seenUntil = Math.max(this.seenUntil, ate || Date.now());
+    const k = quem || 'casa';
+    const novo = Math.max(this._visto(k), ate || Date.now());
+    if (novo === this.lidosPor[k]) return;
+    this.lidosPor[k] = novo;
     try {
       fs.mkdirSync(this.dir(), { recursive: true });
-      fs.writeFileSync(this._marcaPath(), JSON.stringify({ seenUntil: this.seenUntil }));
+      fs.writeFileSync(this._marcaPath(), JSON.stringify({ seenUntil: this.seenUntil, por: this.lidosPor }));
     } catch (_) {}
   }
 
-  unseen() { return this.recent.filter(e => e.endT > this.seenUntil).length; }
+  // So o que virou alerta: o numero vermelho na aba nao pode contar o que a
+  // triagem tirou do caminho.
+  unseen(quem) {
+    const visto = this._visto(quem);
+    return this.recent.filter(e => passou(e) && e.endT > visto).length;
+  }
+
+  // Quanto a triagem cortou nas ultimas 24 h, por regra. E o que o painel mostra
+  // ao lado de "Tudo" -- "32 filtrados hoje" -- para a auditoria ter um motivo
+  // de ser aberta.
+  resumoTriagem(agora = Date.now()) {
+    const desde = agora - 86400000;
+    let alertas = 0, filtrados = 0;
+    const porRegra = {};
+    for (const e of this.recent) {
+      if (e.t < desde) continue;
+      if (passou(e)) { alertas++; continue; }
+      filtrados++;
+      const r = e.triagem.regra || 'outro';
+      porRegra[r] = (porRegra[r] || 0) + 1;
+    }
+    return { alertas, filtrados, porRegra };
+  }
 
   // Apaga arquivos de evento e fotos velhos, junto com a retencao das gravacoes.
   // Os eventos sao minusculos, entao duram mais que o video: da para olhar
@@ -208,3 +286,4 @@ class Events extends EventEmitter {
 }
 
 module.exports = Events;
+module.exports.passou = passou;

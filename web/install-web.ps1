@@ -17,6 +17,10 @@ if (-not $node) { throw "node.exe nao encontrado no PATH. Instale o Node.js (htt
 
 $server = Join-Path $PSScriptRoot 'server.js'
 if (-not (Test-Path $server)) { throw "server.js nao encontrado em $PSScriptRoot" }
+# A tela e a pasta painel/, ao lado desta (como no repositorio): sem ela o
+# gravador grava, mas nao ha o que abrir no navegador.
+$painel = Join-Path (Split-Path $PSScriptRoot -Parent) 'painel\index.html'
+if (-not (Test-Path $painel)) { throw "Pasta do painel nao encontrada ($painel). Copie a pasta painel\ para o lado da pasta web\." }
 
 # Desativa as tarefas antigas (o Node passa a gravar e limpar).
 foreach ($t in 'CameraRecorder', 'CameraCleanup') {
