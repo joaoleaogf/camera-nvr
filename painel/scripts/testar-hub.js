@@ -43,15 +43,15 @@ try {
   console.log('criar casa');
   confere('agente em http recusado', (await req('POST', '/api/casas', { quem: A, corpo: { nome: 'X', agenteUrl: 'http://1.2.3.4' } })).status === 400);
   confere('agente fora do dominio recusado (o CSP barraria)', (await req('POST', '/api/casas', { quem: A, corpo: { nome: 'X', agenteUrl: 'https://outro.example.com' } })).status === 400);
-  confere('dominio parecido nao engana (joaoleao.fun.evil.com)', (await req('POST', '/api/casas', { quem: A, corpo: { nome: 'X', agenteUrl: 'https://joaoleao.fun.evil.com' } })).status === 400);
+  confere('dominio parecido nao engana (joaoleaogf.com.br.evil.com)', (await req('POST', '/api/casas', { quem: A, corpo: { nome: 'X', agenteUrl: 'https://joaoleaogf.com.br.evil.com' } })).status === 400);
   confere('sem content-type JSON recusado', (await req('POST', '/api/casas', { quem: A, corpo: { nome: 'X' }, semJson: true })).status === 400);
   confere('origem de outro site recusada', (await req('POST', '/api/casas', { quem: A, corpo: { nome: 'X' }, origem: 'https://malicioso.example' })).status === 403);
-  const nova = await req('POST', '/api/casas', { quem: A, corpo: { nome: 'Casa de teste', agenteUrl: 'https://teste-hub.joaoleao.fun/qualquer/caminho' } });
+  const nova = await req('POST', '/api/casas', { quem: A, corpo: { nome: 'Casa de teste', agenteUrl: 'https://teste-hub.joaoleaogf.com.br/qualquer/caminho' } });
   confere('criada', nova.status === 201 && nova.j?.id);
   const id = nova.j.id;
   const vista = await req('GET', `/api/casas/${id}`, { quem: A });
   confere('dono ve a casa e e dono', vista.j?.meuPapel === 'dono');
-  confere('endereco do agente vira so a origem', vista.j?.agenteUrl === 'https://teste-hub.joaoleao.fun', vista.j?.agenteUrl);
+  confere('endereco do agente vira so a origem', vista.j?.agenteUrl === 'https://teste-hub.joaoleaogf.com.br', vista.j?.agenteUrl);
   confere('estranho recebe 404 (nao descobre que existe)', (await req('GET', `/api/casas/${id}`, { quem: C })).status === 404);
   confere('id que nao e uuid -> 404', (await req('GET', '/api/casas/../../etc', { quem: A })).status === 404);
 

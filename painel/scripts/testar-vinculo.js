@@ -46,7 +46,7 @@ async function usuario(nome) {
 try {
   const A = await usuario('dono'), B = await usuario('convidado'), C = await usuario('morador');
   // a casa aponta para o gravador de teste (http://localhost nao passaria na
-  // validacao do hub, que exige https em *.joaoleao.fun -- por isso direto no banco)
+  // validacao do hub, que exige https em *.joaoleaogf.com.br -- por isso direto no banco)
   const [casa] = await sql`insert into casas (nome, agente_url, criada_por) values ('Casa vinculada', ${AGENTE}, ${A.id}) returning id`;
   const [outra] = await sql`insert into casas (nome, agente_url, criada_por) values ('Outra casa', ${AGENTE}, ${A.id}) returning id`;
   await sql`insert into membros (casa_id, usuario_id, papel) values (${casa.id}, ${A.id}, 'dono'), (${casa.id}, ${B.id}, 'convidado'),
@@ -71,7 +71,7 @@ try {
   const outroHost = await new Promise((res) => {
     const u = new URL(AGENTE + '/api/hub/vincular');
     const q = http.request({ hostname: u.hostname, port: u.port, path: u.pathname, method: 'POST',
-      headers: { 'content-type': 'application/json', host: 'outro-gravador.joaoleao.fun', cookie: a.cookieDe(AGENTE) } },
+      headers: { 'content-type': 'application/json', host: 'outro-gravador.joaoleaogf.com.br', cookie: a.cookieDe(AGENTE) } },
       (r) => { let d = ''; r.on('data', x => d += x); r.on('end', () => res({ status: r.statusCode, corpo: d })); });
     q.end(JSON.stringify({ token: tv }));
   });

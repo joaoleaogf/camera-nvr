@@ -45,7 +45,7 @@ async function resolverCasa() {
     // hub fora do ar: o endereco da ultima vez ainda leva ao gravador
     let salvo = null;
     try { salvo = localStorage.getItem('nvr.api'); } catch (_) {}
-    return definirApi(salvo || 'https://nvr.joaoleao.fun');
+    return definirApi(salvo || 'https://nvr.joaoleaogf.com.br');
   }
   const { casas } = await r.json();
   let c = casas.find(x => x.id === pedida);

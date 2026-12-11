@@ -563,7 +563,7 @@ function renderTriagem() {
 }
 
 // ---- acesso -----------------------------------------------------------------
-function hubUrl() { return String(st.config.hubUrl || 'https://cameras.joaoleao.fun').replace(/\/$/, ''); }
+function hubUrl() { return String(st.config.hubUrl || 'https://cameras.joaoleaogf.com.br').replace(/\/$/, ''); }
 function renderAcesso() {
   const hub = st.config.hub;
   const url = hubUrl();

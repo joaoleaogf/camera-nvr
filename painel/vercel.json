@@ -7,7 +7,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' blob: https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https://*.joaoleao.fun https://lh3.googleusercontent.com; media-src 'self' blob: data: https://*.joaoleao.fun; connect-src 'self' https://*.joaoleao.fun wss://*.joaoleao.fun https://cdn.jsdelivr.net; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self' blob: https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https://*.joaoleaogf.com.br https://lh3.googleusercontent.com; media-src 'self' blob: data: https://*.joaoleaogf.com.br; connect-src 'self' https://*.joaoleaogf.com.br wss://*.joaoleaogf.com.br https://cdn.jsdelivr.net; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         },
         {
           "key": "Referrer-Policy",

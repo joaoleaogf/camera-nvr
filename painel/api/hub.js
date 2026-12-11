@@ -13,7 +13,7 @@ import { b64u, verificarIdTokenGoogle, assinarTokenCasa, jwks } from './_lib/jwt
 
 // So estes enderecos podem receber o login: sao os cadastrados no Google, e
 // conferir aqui impede que um Host forjado desvie o redirecionamento.
-const ORIGENS = new Set(['https://cameras.joaoleao.fun', 'http://localhost:3000',
+const ORIGENS = new Set(['https://cameras.joaoleaogf.com.br', 'http://localhost:3000',
   ...String(process.env.HUB_ORIGENS || '').split(',').map(s => s.trim()).filter(Boolean)]);
 const PAPEIS = new Set(['dono', 'morador', 'convidado']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -23,7 +23,7 @@ const AUD_AGENTE = 'nvr-agente';
 // Os gravadores moram sob este dominio (o hub cria o tunel de cada casa aqui).
 // Tem de bater com o CSP do vercel.json: um endereco fora dele o navegador
 // barra, e o dono salvaria uma casa que o painel nunca consegue abrir.
-const DOMINIO_AGENTES = String(process.env.HUB_DOMINIO_AGENTES || 'joaoleao.fun').toLowerCase();
+const DOMINIO_AGENTES = String(process.env.HUB_DOMINIO_AGENTES || 'joaoleaogf.com.br').toLowerCase();
 
 // --- respostas -----------------------------------------------------------------
 class Erro extends Error { constructor(status, msg) { super(msg); this.status = status; } }

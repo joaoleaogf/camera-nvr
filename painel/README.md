@@ -3,7 +3,7 @@
 Site estático (HTML, CSS e módulos JS — sem build, sem framework). É **a** tela do
 NVR, servida de dois lugares com o mesmo código:
 
-- pela **Vercel** (`cameras.joaoleao.fun`), com o hub e o login do Google, falando com
+- pela **Vercel** (`cameras.joaoleaogf.com.br`), com o hub e o login do Google, falando com
   o PC de casa pelo Cloudflare Tunnel;
 - pelo **próprio gravador** (`http://IP-DO-PC:8080`), em casa, sem internet — o
   servidor marca a página (`<html data-local="1">`) e ela usa a API da mesma origem.
@@ -19,7 +19,7 @@ vercel deploy --prod      # dentro de painel/
 ```
 
 O endereço da API vem de `?api=https://...` (guardado no `localStorage`) e, sem isso,
-cai no padrão `https://nvr.joaoleao.fun`. O `nvr.config.json` do PC precisa ter a
+cai no padrão `https://nvr.joaoleaogf.com.br`. O `nvr.config.json` do PC precisa ter a
 origem da Vercel em `allowedOrigins` — senão o CORS e os WebSockets são recusados.
 
 ## A tela

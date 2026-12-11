@@ -35,7 +35,7 @@ class Hub {
     this.usados = new Map();   // jti -> expira (ms): cada token de entrada vale uma vez
   }
 
-  url() { return String(this.getConfig().hubUrl || 'https://cameras.joaoleao.fun').replace(/\/$/, ''); }
+  url() { return String(this.getConfig().hubUrl || 'https://cameras.joaoleaogf.com.br').replace(/\/$/, ''); }
   vinculo() { return this.getConfig().hub || null; }
 
   // Chaves publicas do hub. Guardadas na config no vinculo; se o hub trocar de

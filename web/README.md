@@ -38,7 +38,7 @@ serve o painel).
 
 É **uma só**, a mesma nas duas portas: o gravador serve a pasta [`painel/`](../painel)
 em `http://IP-DO-PC:8080` (em casa, sem internet e sem hub), e a Vercel serve a mesma
-pasta em `cameras.joaoleao.fun` (de fora, com login do Google). Servida pelo gravador,
+pasta em `cameras.joaoleaogf.com.br` (de fora, com login do Google). Servida pelo gravador,
 a página vem marcada como local e fala com a API da mesma origem.
 
 | Aba | Para quê | Quem vê |

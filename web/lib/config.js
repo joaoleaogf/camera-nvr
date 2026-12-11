@@ -50,7 +50,7 @@ const DEFAULTS = {
     contato: ''            // mailto: exigido pelo VAPID
   },
   vapid: null,             // chaves do Web Push, criadas sozinhas no primeiro uso
-  hubUrl: 'https://cameras.joaoleao.fun',  // o unico hub em que este gravador confia
+  hubUrl: 'https://cameras.joaoleaogf.com.br',  // o unico hub em que este gravador confia
   hub: null,               // { casa, casaNome, por, em, jwks } depois de vincular
   ia: { ligado: false, chave: '' },  // descricao do alerta por IA (so a foto sai de casa);
                                      // a chave diz o provedor: AIza... Google, sk-ant-... Anthropic
