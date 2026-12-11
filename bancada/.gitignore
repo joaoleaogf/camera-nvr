@@ -1,0 +1,4 @@
+# quadros da casa e ambiente Python ficam fora do git
+dados/
+.venv/
+__pycache__/
