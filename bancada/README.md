@@ -13,6 +13,7 @@ câmeras, não fala com o NVR e não muda nada no gravador, que continua só com
 |---|---|---|
 | `montar_amostra.py` | Tira quadros das gravações: metade em instantes de evento de pessoa, metade sorteada | `dados/quadros/*.jpg`, `dados/amostra.csv` |
 | `medir.py` | Passa a amostra por cada modelo e mede pré, inferência, pós e total por quadro | `resultados/<data>/<modelo>/{quadros.csv, deteccoes.json, manifesto.json}` |
+| `anotar.py` | Abre uma página local para você marcar "tem pessoa / não tem" nos quadros em que os modelos discordam | `dados/anotacoes.csv` |
 | `comparar.py` | Compara cada modelo com o de produção e junta com a latência | `resultados/<data>/RESUMO.md`, `comparacao.csv` |
 
 Todo script tem `--help`. `dados/` não vai para o git: são imagens da casa.
@@ -35,6 +36,10 @@ uv pip install --python .venv/bin/python -r requirements.txt
 # 3. amostra, medição e comparação
 .venv/bin/python montar_amostra.py --gravacoes /mnt/c/CameraGravacoes
 .venv/bin/python medir.py
+.venv/bin/python comparar.py resultados/<data>
+
+# 4. marcar à mão os quadros em que os modelos discordam e comparar de novo
+.venv/bin/python anotar.py resultados/<data>      # abre em http://localhost:8765
 .venv/bin/python comparar.py resultados/<data>
 ```
 

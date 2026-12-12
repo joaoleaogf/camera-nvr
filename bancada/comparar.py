@@ -16,6 +16,9 @@ Colunas da tabela:
   a mais         quadros em que o modelo vê pessoa e a referência não (candidatos a falso alarme)
   perdidos       quadros em que a referência vê pessoa e o modelo não
 
+Se existir <amostra>/anotacoes.csv (feito com anotar.py), acrescenta uma segunda tabela: quantos
+quadros cada modelo errou contra a marcação humana, inclusive o de produção.
+
 O que gera: <resultados>/RESUMO.md e <resultados>/comparacao.csv.
 Uso: python comparar.py <pasta de resultados> [--amostra dados] [--limiar 0.45] [--limiar-ref 0.45]
 """
@@ -73,6 +76,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("resultados", type=Path)
     ap.add_argument("--amostra", type=Path, default=Path(__file__).parent / "dados")
+    ap.add_argument("--anotacoes", type=Path, default=None,
+                    help="respostas do anotar.py (padrão: <amostra>/anotacoes.csv, se existir)")
     ap.add_argument("--limiar", type=float, default=0.45, help="pontuação mínima dos modelos comparados")
     ap.add_argument("--limiar-ref", type=float, default=0.45, help="pontuação mínima da referência (detectMinScore)")
     a = ap.parse_args()
@@ -88,6 +93,12 @@ def main() -> None:
         raise SystemExit("falta a medição do modelo de produção (producao_*) nesta pasta")
     ref = json.loads((ref_pasta / "deteccoes.json").read_text())
     com_pessoa = {p: sum(any(c[4] >= a.limiar_ref for c in ref.get(q, [])) for q in qs) for p, qs in periodos.items()}
+
+    arq_anot = a.anotacoes or a.amostra / "anotacoes.csv"
+    humano = {}
+    if arq_anot.exists():
+        with open(arq_anot, encoding="utf-8") as f:
+            humano = {l["arquivo"]: l["pessoa"] == "sim" for l in csv.DictReader(f) if l["pessoa"] in ("sim", "nao")}
 
     linhas = []
     for pasta in pastas:
@@ -109,6 +120,11 @@ def main() -> None:
         for p, qs in periodos.items():
             r = avaliar(det, ref, melhor_l, a.limiar_ref, qs)
             linha[f"a_mais_{p}"], linha[f"perdidos_{p}"] = r["a_mais"], r["perdidos"]
+        # contra a marcação humana, no limiar de maior F1 (a produção, no dela)
+        lim = a.limiar_ref if pasta == ref_pasta else melhor_l
+        ve = {q: any(c[4] >= lim for c in det.get(q, [])) for q in humano}
+        linha["falso_alarme"] = sum(ve[q] and not humano[q] for q in humano)
+        linha["nao_viu"] = sum(humano[q] and not ve[q] for q in humano)
         linhas.append(linha)
     linhas.sort(key=lambda l: (not l["modelo"].startswith("producao_"), l["e2e_ms"]))
 
@@ -138,6 +154,15 @@ def main() -> None:
         txt.append(f"| {l['modelo']} | {l['e2e_ms']} | {l['p95_ms']} | {l['P']:.3f} | {l['R']:.3f} | {l['F1']:.3f} | "
                    f"{l['limiar_melhor']:.2f} | {l['F1_melhor']:.3f} | {l['a_mais_dia']} · {l['a_mais_noite']} | "
                    f"{l['perdidos_dia']} · {l['perdidos_noite']} |")
+    if humano:
+        com = sum(humano.values())
+        txt += ["", "## Contra a marcação feita por gente", "",
+                f"{len(humano)} quadros marcados à mão ({com} com pessoa, {len(humano) - com} sem; os em dúvida ficam de fora). "
+                "São os quadros em que algum modelo discordou da produção, então aqui a produção também pode errar. "
+                "Cada modelo no seu limiar\\*; a produção no dela.", "",
+                "| Modelo | e2e ms | alarme falso | não viu a pessoa | erros |", "|---|---|---|---|---|"]
+        for l in sorted(linhas, key=lambda l: (l["falso_alarme"] + l["nao_viu"], l["e2e_ms"])):
+            txt.append(f"| {l['modelo']} | {l['e2e_ms']} | {l['falso_alarme']} | {l['nao_viu']} | {l['falso_alarme'] + l['nao_viu']} |")
     txt += ["", "Modelos e amostra identificados por sha256 em cada `manifesto.json`.", ""]
     (a.resultados / "RESUMO.md").write_text("\n".join(txt), encoding="utf-8")
     print("\n".join(txt[11:]))
