@@ -1,5 +1,6 @@
 'use strict';
-// Deteccao de pessoas: junta o gatilho barato com a confirmacao cara.
+// Deteccao de pessoas (e de veiculos e animais, se ligados): junta o gatilho
+// barato com a confirmacao cara.
 //
 //   gatilho                        confirmacao              evento
 //   -------                        -----------              ------
@@ -14,6 +15,7 @@ const { spawn } = require('child_process');
 const { DvripClient } = require('./dvrip');
 const { rtspUrl, rtspInputArgs } = require('./config');
 const { streamName, frame } = require('./go2rtc');
+const Parados = require('./parados');
 
 const RECONECTA_MS = 5000, RECONECTA_MAX_MS = 60000;
 const ANALISES_SIMULTANEAS = 2;
@@ -100,7 +102,8 @@ class Detector {
       id: cam.id, modo, modoDesejado: modo, chave: `${cam.ip}|${cam.user}|${cam.pass}`,
       cliente: null, proc: null, timer: null, falhas: 0,
       conectado: false, ultimo: 0, ultimaAnalise: 0, erro: null,
-      firmware: null, ultimaAmostra: 0, analisando: false
+      firmware: null, ultimaAmostra: 0, analisando: false,
+      parados: new Parados()   // veiculos/animais que ja estavam no quadro
     };
     this.cams.set(cam.id, st);
     if (modo === 'alarm') this._alarme(cam, st); else this._movimento(cam, st);
@@ -307,44 +310,47 @@ class Detector {
         return null;
       }
 
-      const pessoas = await this.yolo.pessoas(jpeg);
+      // Uma passada do modelo para tudo o que o dono mandou olhar. Pessoa esta
+      // sempre na lista; veiculo e animal entram por Ajustes -> Deteccao.
+      const grupos = ['pessoa', ...(cfg.detectClasses || []).filter(g => g !== 'pessoa')];
+      const objetos = await this.yolo.detectar(jpeg, grupos);
       const st = this.cams.get(cam.id);
-      // "ultimo" no modo de quadros = a ultima vez que HOUVE gente no quadro,
-      // dentro da zona ou nao. E o que responde "passei na frente e ele viu?"
-      if (st && pessoas.length && motivo === 'quadro') st.ultimo = Date.now();
       const zonas = cam.zones || [];
-      // Pe da pessoa (base da caixa), nao o centro: e onde ela pisa que diz se
+      // Pe do objeto (base da caixa), nao o centro: e onde ele pisa que diz se
       // esta no portao ou na calcada do vizinho.
-      const comZona = pessoas.map(p => {
+      const comZona = objetos.map(p => {
         const px = p.box.x + p.box.w / 2, py = p.box.y + p.box.h;
         const z = zonas.find(zn => zn.points && zn.points.length >= 3 && dentro(px, py, zn.points));
         return Object.assign({}, p, { zone: z ? z.name : null, zoneId: z ? z.id : null });
       });
+      const pessoas = comZona.filter(p => p.grupo === 'pessoa');
+      // "ultimo" no modo de quadros = a ultima vez que HOUVE gente no quadro,
+      // dentro da zona ou nao. E o que responde "passei na frente e ele viu?"
+      if (st && pessoas.length && motivo === 'quadro') st.ultimo = Date.now();
 
       // Com zonas definidas, quem esta fora delas nao conta: e assim que a rua,
       // a calcada e o quintal do vizinho param de gerar alerta.
-      const valem = zonas.length ? comZona.filter(p => p.zone) : comZona;
-      if (!valem.length) return { pessoas: comZona, ignorado: true };
+      const naZona = (lista) => (zonas.length ? lista.filter(p => p.zone) : lista);
+      const resultado = { pessoas, ignorado: true };
 
-      const zona = valem.find(p => p.zone);
-      const marcado = await this._marcar(jpeg, valem).catch(() => jpeg);
-      const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-      const snap = this.events.saveSnap(id, marcado);
-      const onde = zona && zona.zone ? zona.zone : cam.name;
-      const quantas = valem.length;
-      const { ev, novo } = this.events.add({
-        type: 'person', camId: cam.id, zone: zona ? zona.zone : null,
-        count: quantas, score: Math.max(...valem.map(p => p.score)), snap,
-        // "no <zona>" erraria o genero em metade dos nomes ("no Cozinha"); o
-        // ponto medio nao tem esse problema e combina com o resto do painel
-        text: `${quantas === 1 ? 'Pessoa' : quantas + ' pessoas'} · ${onde}`,
-        meta: { motivo, boxes: valem.map(p => p.box) }
-      });
-      // o registro do PC conta a mesma historia do painel: o que virou alerta e
-      // o que a triagem deixou so na auditoria (com o motivo)
-      const fora = ev.triagem && ev.triagem.passa === false ? ` -- so no registro: ${ev.triagem.motivo}` : '';
-      if (novo || fora) this.log('detect', `${cam.id}: ${ev.text} (${motivo})${fora}`);
-      return { pessoas: comZona, ev, novo };
+      const gente = naZona(pessoas);
+      if (gente.length) {
+        const r = await this._registrar(cam, jpeg, 'person', gente, motivo);
+        Object.assign(resultado, { ignorado: false, ev: r.ev, novo: r.novo });
+      }
+      // Veiculo e animal so sao noticia quando CHEGAM (ver lib/parados.js). Sem
+      // o estado da camera (analise pedida a mao numa camera desligada) nao ha
+      // memoria para comparar, entao nao se registra nada.
+      const resto = naZona(comZona.filter(p => p.grupo !== 'pessoa'));
+      const chegaram = st ? st.parados.novos(resto) : [];
+      for (const [grupo, tipo] of [['veiculo', 'vehicle'], ['animal', 'animal']]) {
+        const lista = chegaram.filter(p => p.grupo === grupo);
+        if (!lista.length) continue;
+        await this._registrar(cam, jpeg, tipo, lista, motivo);
+        resultado.ignorado = false;
+      }
+      resultado.outros = comZona.filter(p => p.grupo !== 'pessoa');
+      return resultado;
     } catch (e) {
       this.log('detect', `${camId}: falhou ao analisar (${e.message})`);
       return null;
@@ -352,6 +358,33 @@ class Detector {
       this.analisando--;
       this._proxima();
     }
+  }
+
+  // Foto marcada + evento de um tipo ('person', 'vehicle', 'animal').
+  async _registrar(cam, jpeg, tipo, valem, motivo) {
+    const zona = valem.find(p => p.zone);
+    const marcado = await this._marcar(jpeg, valem).catch(() => jpeg);
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const snap = this.events.saveSnap(id, marcado);
+    const onde = zona && zona.zone ? zona.zone : cam.name;
+    const quantas = valem.length;
+    // "no <zona>" erraria o genero em metade dos nomes ("no Cozinha"); o ponto
+    // medio nao tem esse problema e combina com o resto do painel
+    const melhor = valem.reduce((a, b) => (b.score > a.score ? b : a));
+    const nome = tipo === 'person' ? (quantas === 1 ? 'Pessoa' : `${quantas} pessoas`)
+      : quantas === 1 ? melhor.rotulo.charAt(0).toUpperCase() + melhor.rotulo.slice(1)
+        : `${quantas} ${tipo === 'vehicle' ? 'veículos' : 'animais'}`;
+    const meta = { motivo, boxes: valem.map(p => p.box) };
+    if (tipo !== 'person') meta.rotulos = valem.map(p => p.rotulo);
+    const { ev, novo } = this.events.add({
+      type: tipo, camId: cam.id, zone: zona ? zona.zone : null,
+      count: quantas, score: melhor.score, snap, text: `${nome} · ${onde}`, meta
+    });
+    // o registro do PC conta a mesma historia do painel: o que virou alerta e
+    // o que a triagem deixou so na auditoria (com o motivo)
+    const fora = ev.triagem && ev.triagem.passa === false ? ` -- so no registro: ${ev.triagem.motivo}` : '';
+    if (novo || fora) this.log('detect', `${cam.id}: ${ev.text} (${motivo})${fora}`);
+    return { ev, novo };
   }
 
   // Desenha a caixa em volta de cada pessoa. Vale o ffmpeg extra: no aviso do

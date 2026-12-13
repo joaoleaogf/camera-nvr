@@ -1407,7 +1407,7 @@ resolverCasa().then(async (ok) => {
 //            de fora, com o motivo ("confiança de 56%", "longe demais"). Nada é
 //            apagado pela triagem; ela só decide o que sobe para a primeira
 //            lista. Daqui se descobre qual número mexer em Ajustes → Detecção.
-const ICONE_ALERTA = { person: '🧍', arrival: '🏠', departure: '🚪', tamper: '⚠️', motion: '👀', note: '🔔',
+const ICONE_ALERTA = { person: '🧍', vehicle: '🚗', animal: '🐾', arrival: '🏠', departure: '🚪', tamper: '⚠️', motion: '👀', note: '🔔',
   offline: '📵', online: '✅', disco: '💾', resumo: '📋', portao: '🔓' };
 const quando = (ms) => {
   const s = Math.floor((Date.now() - ms) / 1000);
@@ -1502,14 +1502,14 @@ const barrado = (e) => !!(e.triagem && e.triagem.passa === false);
 // Num cartao de sessao o motivo de cada um traz um numero diferente ("56%",
 // "73%"): ali vale a regra, e o numero de cada um aparece ao abrir a lista.
 const REGRA_FORA = { confianca: 'confiança baixa', longe: 'longe demais',
-  passagem: 'passou reto', enxurrada: 'muitos alertas seguidos' };
+  passagem: 'passou reto', enxurrada: 'muitos alertas seguidos', regra: 'regra da casa' };
 // so estes tipos tem imagem para ver: "camera sem sinal" nao tem o que tocar
-const COM_VIDEO = new Set(['person', 'motion', 'tamper', 'portao']);
+const COM_VIDEO = new Set(['person', 'vehicle', 'animal', 'motion', 'tamper', 'portao']);
 // Sessoes: alertas seguidos da mesma camera e zona (menos de 15 min entre um e
 // outro) viram um cartao so -- "Pessoa · Cozinha · 9×, das 21:03 as 21:30" no
 // lugar de nove linhas iguais. Tocar no cartao abre a lista dele.
 const SESSAO_MS = 15 * 60e3;
-const AGRUPA = new Set(['person', 'motion']);
+const AGRUPA = new Set(['person', 'vehicle', 'animal', 'motion']);
 const CONFIANCA_BAIXA = 0.6;
 const abertas = new Set();   // sessoes expandidas (pela chave do alerta mais novo)
 // A regra entra na chave: na auditoria, oito cortes por "confiança baixa" viram

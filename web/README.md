@@ -263,6 +263,39 @@ contrário nunca acontece — um alerta que já tocou não volta para a auditori
 
 O teto por hora é contado em memória: reiniciar o servidor zera a conta da hora.
 
+### Veículos e animais
+
+O mesmo modelo que acha pessoas também conhece carro, moto, ônibus, caminhão, cachorro e
+gato. Em **Ajustes → Detecção** dá para ligar os dois grupos; é a mesma passada do modelo,
+então não gasta processador a mais.
+
+Eles só viram registro quando **chegam**: o carro que já estava estacionado na frente do
+portão não repete a cada 3 segundos (`lib/parados.js`). Um objeto volta a ser novidade
+depois de sumir por 30 minutos. Com zonas desenhadas, o que está fora delas não conta, como
+acontece com as pessoas.
+
+Por padrão, veículo e animal aparecem no painel e não tocam o celular. Para avisar, crie
+uma regra.
+
+### Regras da casa: para onde vai cada alerta
+
+A triagem responde "essa detecção presta?". As regras respondem "quem precisa saber?".
+Ficam em **Ajustes → Avisos → Regras da casa** (`lib/regras.js`), e cada uma combina:
+
+- **o que**: pessoa, veículo, animal, alguém chegou ou saiu, câmera sem imagem ou sem
+  sinal, portão aberto, disco quase cheio;
+- **onde**: câmeras e zonas (nenhuma marcada = qualquer uma);
+- **quando**: um horário (pode atravessar a madrugada) e se a casa está vazia ou com gente;
+- **destino**: só registro, painel sem tocar, ou aviso no celular.
+
+Vale a primeira regra que casar, de cima para baixo. O que não casar com nenhuma segue os
+interruptores de Avisos e as opções de cada câmera, como sempre: sem regras, nada muda.
+
+Uma regra de aviso passa por cima dos interruptores, do "só registrar" da câmera e do
+horário de silêncio. Ela não passa por cima da triagem.
+
+Teste sem câmera nem modelo: `node testes/testar-regras.js`.
+
 ### Zonas
 
 O botão **“Zonas”** fica no próprio card da câmera (ao lado de “Ao vivo” e

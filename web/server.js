@@ -30,6 +30,7 @@ const Saude = require('./lib/saude');
 const Ia = require('./lib/ia');
 const discover = require('./lib/discover');
 const Hub = require('./lib/hub');
+const regrasLib = require('./lib/regras');
 const wsLib = require('./lib/ws');
 
 // A interface e a mesma do painel publicado (pasta painel/, ao lado desta): em
@@ -84,13 +85,17 @@ tunnel.start();
 // Todo alerta de pessoa guarda se a casa estava vazia naquela hora: e o que
 // decide o aviso das cameras "so com a casa vazia" e o que o feed mostra depois.
 events.enriquecer = (ev) => {
-  if (ev.type !== 'person') return null;
+  if (!['person', 'vehicle', 'animal'].includes(ev.type)) return null;
   const vazia = presence.casaVazia();
   return vazia == null ? null : { casaVazia: vazia };
 };
 // Quem vira alerta e quem fica so no registro. Tudo continua gravado: a
 // auditoria do painel (Alertas -> Tudo) le a mesma lista com `tudo=1`.
-events.triar = (ev) => triagem.avaliar(ev);
+//
+// As regras da casa entram em volta da triagem: uma regra de "so registro"
+// corta antes (nem gasta a cota por hora); as outras so valem para o que a
+// triagem aprovou, e o destino escolhido viaja no proprio evento.
+events.triar = (ev) => regrasLib.triar(cfg.regras, triagem, ev);
 
 events.load()
   .then(() => { detector.start(); presence.start(); saude.start(); })
@@ -101,16 +106,23 @@ events.on('event', async (ev) => {
   // barrado na triagem: fica no registro para a auditoria e nao toca ninguem
   // (tambem nao gasta descricao de IA, que so vale a pena no que sera lido)
   if (ev.triagem && ev.triagem.passa === false) return;
-  if (!push.quer(ev.type)) return;
-  // camera marcada como "so registrar": entra no feed, nao toca o celular
   const camEv = ev.camId && cfg.cameras.find(c => c.id === ev.camId);
-  if (camEv && camEv.notify === false) return;
   const vazia = ev.meta && ev.meta.casaVazia;
-  // "so com a casa vazia": com alguem em casa, fica so no feed. Sem saber
-  // (servidor acabou de subir, ninguem cadastrado), avisa.
-  if (camEv && camEv.notifyWhen === 'empty' && ev.type === 'person' && vazia === false) return;
+  const destino = ev.triagem && ev.triagem.destino;
+  if (destino) {
+    // Uma regra da casa decidiu: ela vale mais que os interruptores de Avisos,
+    // que o "so registrar" da camera e que o horario de silencio.
+    if (destino !== 'aviso' || !(ev.triagem.canais || []).includes('push')) return;
+  } else {
+    if (!push.quer(ev.type)) return;
+    // camera marcada como "so registrar": entra no feed, nao toca o celular
+    if (camEv && camEv.notify === false) return;
+    // "so com a casa vazia": com alguem em casa, fica so no feed. Sem saber
+    // (servidor acabou de subir, ninguem cadastrado), avisa.
+    if (camEv && camEv.notifyWhen === 'empty' && ev.type === 'person' && vazia === false) return;
+  }
   const emCasa = presence.state().quantos;
-  const titulo = ev.type === 'person'
+  const titulo = ['person', 'vehicle', 'animal'].includes(ev.type)
     ? (ev.zone || nomeCamera(ev.camId) || 'Movimento') + (vazia ? ' · casa vazia' : '')
     : ({ tamper: 'Câmera sem imagem', offline: 'Câmera sem sinal', online: 'Câmera voltou',
       disco: 'Disco quase cheio', resumo: 'Resumo do dia', portao: 'Portão aberto' })[ev.type] || 'Casa';
@@ -558,6 +570,8 @@ async function handleApi(req, res, parts, query) {
     if (b.detectIntervalSec != null) cfg.detectIntervalSec = Math.min(60, Math.max(1, Number(b.detectIntervalSec) || 3));
     if (b.presenceIntervalSec != null) cfg.presenceIntervalSec = Math.max(20, Number(b.presenceIntervalSec) || 60);
     if (b.presenceSubnet != null) cfg.presenceSubnet = String(b.presenceSubnet);
+    if (b.detectClasses != null) cfg.detectClasses = configLib.normalizeClasses(b.detectClasses);
+    if (b.regras != null) cfg.regras = regrasLib.normalizar(b.regras);
     if (b.triagem != null && typeof b.triagem === 'object') {
       cfg.triagem = configLib.normalizeTriagem(Object.assign({}, cfg.triagem, b.triagem));
     }

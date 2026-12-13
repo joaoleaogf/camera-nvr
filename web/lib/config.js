@@ -3,6 +3,7 @@
 // Contem SENHAS das cameras -> nao versionar (esta no .gitignore).
 const fs = require('fs');
 const path = require('path');
+const regras = require('./regras');
 
 const CONFIG_PATH = (() => {
   if (process.env.NVR_CONFIG) return process.env.NVR_CONFIG;
@@ -34,6 +35,12 @@ const DEFAULTS = {
   detectMinScore: 0.45,    // confianca minima para contar como pessoa
   detectCooldownMs: 4000,  // intervalo minimo entre duas analises da mesma camera
   detectIntervalSec: 3,    // de quanto em quanto tempo um quadro vai ao YOLO
+  // O que o modelo procura alem de pessoa: 'veiculo' e/ou 'animal'. Nao custa
+  // processador a mais (e a mesma passada); so gera mais registros.
+  detectClasses: [],
+  // Regras da casa: para onde vai cada alerta (ver lib/regras.js). Vazio =
+  // tudo segue os interruptores de Avisos e as opcoes de cada camera.
+  regras: [],
   // Triagem: o que, dentre o que foi detectado, merece virar alerta. O resto
   // continua gravado e aparece so na auditoria do painel (ver lib/triagem.js).
   triagem: { ligada: true, minScore: 0.75, minAltura: 0.12, minSegundos: 0, maxPorHora: 12 },
@@ -71,6 +78,8 @@ function load() {
   cfg.people = normalizePeople(raw.people);
   cfg.notify = Object.assign({}, DEFAULTS.notify, raw.notify || {});
   cfg.triagem = normalizeTriagem(raw.triagem);
+  cfg.detectClasses = normalizeClasses(raw.detectClasses);
+  cfg.regras = regras.normalizar(raw.regras);
   return cfg;
 }
 
@@ -79,10 +88,17 @@ function save(cfg) {
   clean.cameras = (cfg.cameras || []).map(normalizeCamera).filter(Boolean);
   clean.people = normalizePeople(cfg.people);
   clean.triagem = normalizeTriagem(cfg.triagem);
+  clean.detectClasses = normalizeClasses(cfg.detectClasses);
+  clean.regras = regras.normalizar(cfg.regras);
   const tmp = CONFIG_PATH + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(clean, null, 2));
   fs.renameSync(tmp, CONFIG_PATH);
   return clean;
+}
+
+// Pessoa nao entra na lista: e sempre detectada.
+function normalizeClasses(v) {
+  return ['veiculo', 'animal'].filter(g => Array.isArray(v) && v.includes(g));
 }
 
 function slug(s) {
@@ -274,4 +290,4 @@ function sanitize(cfg, completo = true) {
   return out;
 }
 
-module.exports = { load, save, slug, normalizeCamera, normalizeZones, normalizePeople, normalizeTriagem, rtspUrl, rtspInputArgs, recordVideoArgs, sanitize, CONFIG_PATH, DEFAULTS };
+module.exports = { load, save, slug, normalizeCamera, normalizeZones, normalizePeople, normalizeClasses, normalizeTriagem, rtspUrl, rtspInputArgs, recordVideoArgs, sanitize, CONFIG_PATH, DEFAULTS };

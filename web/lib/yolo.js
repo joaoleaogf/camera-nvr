@@ -1,5 +1,6 @@
 'use strict';
-// Detector de pessoas: YOLO (v8/v11, ONNX) rodando no proprio PC.
+// Detector de pessoas (e, se o dono ligar, de veiculos e animais): YOLO (v8/v11,
+// ONNX) rodando no proprio PC.
 //
 // E o degrau do meio da escada: o alarme da camera diz "mexeu alguma coisa",
 // isto diz "sao 2 pessoas, com 87% de certeza, nestas posicoes". Sem ele o
@@ -20,7 +21,15 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 
 const TAMANHO = 640;         // entrada do modelo (quadrada)
-const CLASSE_PESSOA = 0;     // COCO
+// Grupos de classes do COCO que o painel sabe pedir. O modelo conhece 80; o
+// resto (guarda-chuva, hidrante, pizza) nao e motivo de alerta numa casa.
+// Carro, onibus e caminhao ficam no mesmo grupo de proposito: o modelo troca um
+// pelo outro o tempo todo, e para o dono tanto faz.
+const GRUPOS = {
+  pessoa: { 0: 'pessoa' },
+  veiculo: { 2: 'carro', 3: 'moto', 5: 'ônibus', 7: 'caminhão' },
+  animal: { 15: 'gato', 16: 'cachorro' }
+};
 const IOU_NMS = 0.45;
 const FFMPEG_MS = 10000;
 
@@ -140,7 +149,16 @@ class Yolo {
   // Pessoas num JPEG. Devolve [{ score, box: {x,y,w,h} em 0..1 }] -- normalizado
   // porque as zonas do painel tambem sao, e assim nao dependem da resolucao.
   async pessoas(jpeg, minScore) {
+    return (await this.detectar(jpeg, ['pessoa'], minScore)).map(o => ({ score: o.score, box: o.box }));
+  }
+
+  // O mesmo para os grupos pedidos ('pessoa', 'veiculo', 'animal'). Devolve
+  // [{ grupo, rotulo, score, box }]. E UMA passada do modelo, peca-se o que
+  // pedir: olhar veiculos alem de pessoas nao custa processador a mais.
+  async detectar(jpeg, grupos, minScore) {
     const limite = minScore != null ? minScore : (Number(this.getConfig().detectMinScore) || 0.45);
+    const quer = new Map();   // classe do COCO -> [grupo, rotulo]
+    for (const g of grupos || []) for (const [c, rotulo] of Object.entries(GRUPOS[g] || {})) quer.set(Number(c), [g, rotulo]);
     const sessao = await this._carregar();
     const ORT = runtime();
     const prep = await this._preparar(jpeg);
@@ -158,25 +176,29 @@ class Yolo {
     const d = saida.data;
     const achados = [];
     for (let i = 0; i < nCaixas; i++) {
-      const score = d[(4 + CLASSE_PESSOA) * nCaixas + i];
-      if (score < limite) continue;
-      // a melhor classe precisa ser "pessoa": senao um cachorro com 0.5 de
-      // pessoa e 0.9 de cachorro entraria como gente
-      let melhor = CLASSE_PESSOA, melhorScore = score;
+      // a classe pedida precisa ser a MELHOR da caixa: senao um cachorro com 0.5
+      // de pessoa e 0.9 de cachorro entraria como gente
+      let melhor = -1, score = limite;
       for (let c = 0; c < campos - 4; c++) {
         const s = d[(4 + c) * nCaixas + i];
-        if (s > melhorScore) { melhorScore = s; melhor = c; }
+        if (s >= score) { score = s; melhor = c; }
       }
-      if (melhor !== CLASSE_PESSOA) continue;
+      if (melhor < 0 || !quer.has(melhor)) continue;
+      const [grupo, rotulo] = quer.get(melhor);
       const cx = d[i], cy = d[nCaixas + i], w = d[2 * nCaixas + i], h = d[3 * nCaixas + i];
-      achados.push({ score, cx, cy, w, h });
+      achados.push({ score, cx, cy, w, h, grupo, rotulo });
     }
-    return this._nms(achados).map(b => {
+    // Sobrepostos saem por grupo: a pessoa em cima da moto tem a caixa quase
+    // igual a da moto, e nao pode sumir porque a moto teve nota maior.
+    const semRepetir = [...new Set(achados.map(c => c.grupo))]
+      .flatMap(g => this._nms(achados.filter(c => c.grupo === g)));
+    return semRepetir.map(b => {
       const x = (b.cx - b.w / 2 - prep.padX) / prep.escala;
       const y = (b.cy - b.h / 2 - prep.padY) / prep.escala;
       const w = b.w / prep.escala, h = b.h / prep.escala;
       const cortar = (v, max) => Math.min(1, Math.max(0, v / max));
       return {
+        grupo: b.grupo, rotulo: b.rotulo,
         score: Number(b.score.toFixed(3)),
         box: {
           x: cortar(x, prep.largura), y: cortar(y, prep.altura),
@@ -209,3 +231,4 @@ class Yolo {
 }
 
 module.exports = Yolo;
+module.exports.GRUPOS = GRUPOS;

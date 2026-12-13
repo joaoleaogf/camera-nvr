@@ -22,6 +22,7 @@
 // alerta, nunca o contrario: um alerta que ja tocou o celular nao pode sumir
 // do feed.
 const JANELA_MS = 3600000;   // a "ultima hora" do teto por camera
+const DETECTADO = new Set(['person', 'vehicle', 'animal']);
 
 const PADRAO = {
   ligada: true,
@@ -59,9 +60,9 @@ class Triagem {
     this.aprovados = this.aprovados.filter(a => a.t > agora - JANELA_MS);
     // ja virou alerta antes (evento que cresceu): nao volta atras
     if (this.aprovados.some(a => a.id === ev.id)) return { passa: true };
-    // so a deteccao de pessoa faz volume. Camera sem sinal, disco cheio e
+    // so o que o modelo detecta faz volume. Camera sem sinal, disco cheio e
     // chegada de morador sao poucos e cada um importa.
-    if (!t.ligada || ev.type !== 'person') return { passa: true };
+    if (!t.ligada || !DETECTADO.has(ev.type)) return { passa: true };
 
     const barrar = (regra, motivo) => ({ passa: false, regra, motivo });
 
@@ -69,7 +70,8 @@ class Triagem {
     if (ev.score != null && ev.score < t.minScore) {
       return barrar('confianca', `confiança de ${pct(ev.score)} — o mínimo para virar alerta é ${pct(t.minScore)}`);
     }
-    const altura = maiorAltura(ev);
+    // "longe" e medida de gente: um carro na rua e baixo no quadro por natureza
+    const altura = ev.type === 'person' ? maiorAltura(ev) : null;
     if (altura != null && t.minAltura > 0 && altura < t.minAltura) {
       return barrar('longe', `pessoa ocupando ${pct(altura)} da altura do quadro — longe demais (o mínimo é ${pct(t.minAltura)})`);
     }

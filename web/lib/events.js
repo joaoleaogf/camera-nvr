@@ -26,6 +26,8 @@ const SNAP_MAX_MB = 512;    // teto do album de fotos dos eventos
 const MERGE_MS = {
   person: 45000,   // pessoa que fica parada no quadro
   motion: 45000,
+  vehicle: 45000,  // carro manobrando para estacionar
+  animal: 45000,
   arrival: 0,      // chegada/saida ja vem com histerese da presenca
   departure: 0,
   note: 0,

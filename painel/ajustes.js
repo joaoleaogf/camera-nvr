@@ -104,6 +104,14 @@ function montar() {
           <div class="aj-botoes"><button type="submit" class="btn btn-lamp">Salvar avisos</button></div>
         </form>
       </div>
+
+      <div class="glass aj-card">
+        <div class="aj-cab"><p class="aj-rotulo">Regras da casa: para onde vai cada alerta</p>
+          <button type="button" class="btn btn-lamp" id="ajAddRegra">+ Regra</button></div>
+        <p class="aj-ajuda">Cada regra diz <b>o que</b> aconteceu, <b>onde</b>, <b>a que horas</b> e se tem gente em casa — e manda o alerta para um destino: <b>só registro</b> (fica em Alertas → Tudo), <b>painel</b> (entra na lista, sem tocar) ou <b>aviso no celular</b>. Vale a primeira regra que casar, de cima para baixo; o que não casar com nenhuma segue os interruptores acima.</p>
+        <div id="ajRegras" class="aj-pessoas"></div>
+        <p class="aj-ajuda">Uma regra de aviso passa por cima dos interruptores, do “só registrar” da câmera e do horário de silêncio. Ela não passa por cima da triagem (Detecção): detecção fraca continua não tocando ninguém.</p>
+      </div>
     </section>
 
     <section class="aj-sec" id="aj-ia">
@@ -162,6 +170,12 @@ function montar() {
             <label class="aj-campo">Intervalo entre análises (s)<input name="detectCooldownSec" type="number" inputmode="numeric" min="1" max="120"></label>
             <label class="aj-campo">Varrer o Wi-Fi a cada (s)<input name="presenceIntervalSec" type="number" inputmode="numeric" min="20" max="600"></label>
           </div>
+          <div class="aj-checks">
+            <label class="aj-check"><input type="checkbox" checked disabled> Pessoas</label>
+            <label class="aj-check"><input type="checkbox" name="veiculo"> Veículos (carro, moto, ônibus, caminhão)</label>
+            <label class="aj-check"><input type="checkbox" name="animal"> Animais (cachorro, gato)</label>
+          </div>
+          <p class="aj-ajuda">Veículo e animal não gastam processador a mais (é a mesma olhada do modelo). Eles só viram registro quando <b>chegam</b>: o carro que já estava estacionado não repete. Por padrão aparecem no painel sem tocar o celular — para avisar, crie uma regra em <b>Avisos → Regras da casa</b>.</p>
           <p class="aj-ajuda">Menos segundos pega quem passa correndo, mas gasta mais CPU (~0,3 s de processador por quadro). Confiança mais alta corta alarme falso (cachorro, sombra), mas pode perder gente de longe.</p>
           <details class="aj-avancado"><summary>Modelo</summary>
             <label class="aj-campo">Arquivo do YOLO (.onnx)<input name="yoloModel" spellcheck="false"></label>
@@ -300,6 +314,37 @@ function montar() {
     </div>
   </div>
 
+  <div class="aj-modal" id="ajRegraModal" hidden>
+    <form id="ajRegraForm" class="glass aj-janela aj-form">
+      <h3>Regra</h3>
+      <input type="hidden" name="id">
+      <label class="aj-campo">Nome<input name="nome" required maxlength="60" placeholder="Portão com a casa vazia"></label>
+      <label class="aj-check"><input type="checkbox" name="ligada" checked> Regra ligada</label>
+      <p class="aj-rotulo">Quando acontecer</p>
+      <div class="aj-checks" id="ajRegraTipos"></div>
+      <p class="aj-rotulo">Em quais câmeras <span class="aj-mudo">(nenhuma marcada = qualquer uma)</span></p>
+      <div class="aj-checks" id="ajRegraCams"></div>
+      <div id="ajRegraZonasBloco">
+        <p class="aj-rotulo">Em quais zonas <span class="aj-mudo">(nenhuma marcada = qualquer uma)</span></p>
+        <div class="aj-checks" id="ajRegraZonas"></div>
+      </div>
+      <div class="aj-linha">
+        <label class="aj-campo">Das <input name="de" type="time"></label>
+        <label class="aj-campo">até <input name="ate" type="time"></label>
+        <label class="aj-campo">Casa
+          <select name="casa"><option value="tanto">tanto faz</option><option value="vazia">vazia</option><option value="ocupada">com gente</option></select></label>
+      </div>
+      <p class="aj-ajuda">Horário em branco = o dia todo. “22:00 até 06:00” atravessa a madrugada.</p>
+      <label class="aj-campo">Mandar para
+        <select name="destino"><option value="aviso">aviso no celular</option><option value="painel">painel, sem tocar</option><option value="registro">só registro</option></select></label>
+      <div class="aj-botoes">
+        <button type="submit" class="btn btn-lamp">Salvar</button>
+        <button type="button" class="btn" data-aj-fechar>Cancelar</button>
+        <button type="button" class="btn btn-quiet" id="ajRegraExcluir" hidden>Excluir</button>
+      </div>
+    </form>
+  </div>
+
   <div class="aj-modal" id="ajPessoaModal" hidden>
     <form id="ajPessoaForm" class="glass aj-janela aj-form">
       <h3>Morador</h3>
@@ -353,6 +398,7 @@ function render() {
   renderCameras();
   renderPessoas();
   renderAvisos();
+  renderRegras();
   renderIa();
   renderGravacao();
   renderDeteccao();
@@ -481,6 +527,84 @@ function renderAvisos() {
   f.quietTo.value = (n.quiet && n.quiet.to) || '';
 }
 
+// ---- regras da casa -----------------------------------------------------------
+const REGRA_TIPOS = [['person', 'Pessoa'], ['vehicle', 'Veículo'], ['animal', 'Animal'], ['arrival', 'Alguém chegou'],
+  ['departure', 'Alguém saiu'], ['tamper', 'Câmera sem imagem'], ['offline', 'Câmera sem sinal'],
+  ['portao', 'Portão aberto'], ['disco', 'Disco quase cheio']];
+const REGRA_DESTINO = { aviso: '🔔 aviso no celular', painel: '📋 painel', registro: '🗄 só registro' };
+function resumoRegra(r) {
+  const nomes = Object.fromEntries(REGRA_TIPOS);
+  const cams = Object.fromEntries((st.config.cameras || []).map(c => [c.id, c.name]));
+  const partes = [r.tipos.map(t => nomes[t] || t).join(', ')];
+  if (r.cameras.length) partes.push(r.cameras.map(c => cams[c] || c).join(', '));
+  if (r.zonas.length) partes.push(r.zonas.join(', '));
+  if (r.horario) partes.push(`${r.horario.de}–${r.horario.ate}`);
+  if (r.casa !== 'tanto') partes.push(r.casa === 'vazia' ? 'casa vazia' : 'com gente em casa');
+  return partes.join(' · ');
+}
+function renderRegras() {
+  const regras = st.config.regras || [];
+  $('#ajRegras').innerHTML = regras.length ? regras.map((r, i) => `
+    <div class="aj-regra">
+      <button type="button" class="aj-pessoa" data-aj-regra="${h(r.id)}">
+        <span class="aj-ponto ${r.ligada ? 'ok' : 'apagado'}"></span>
+        <span class="aj-pessoa-nome">${i + 1}. ${h(r.nome)}</span>
+        <span class="aj-mudo">${h(resumoRegra(r))} → ${REGRA_DESTINO[r.destino] || h(r.destino)}</span>
+      </button>
+      <button type="button" class="btn btn-quiet" data-aj-regra-sobe="${h(r.id)}" title="Subir (vale a primeira que casar)" aria-label="Subir a regra ${h(r.nome)}" ${i ? '' : 'disabled'}>↑</button>
+    </div>`).join('')
+    : '<p class="aj-ajuda">Nenhuma regra: tudo segue os interruptores acima.</p>';
+}
+const marcados = (sel) => $$(`${sel} input:checked`).map(i => i.value);
+function abrirRegra(r) {
+  const f = $('#ajRegraForm');
+  f.reset();
+  $('#ajRegraExcluir').hidden = !r;
+  const caixa = (nome, valor, rotulo, on) =>
+    `<label class="aj-check"><input type="checkbox" name="${nome}" value="${h(valor)}"${on ? ' checked' : ''}> ${h(rotulo)}</label>`;
+  const cams = st.config.cameras || [];
+  const zonas = [...new Set(cams.flatMap(c => (c.zones || []).map(z => z.name)).filter(Boolean))];
+  $('#ajRegraTipos').innerHTML = REGRA_TIPOS.map(([t, n]) => caixa('tipo', t, n, r ? r.tipos.includes(t) : t === 'person')).join('');
+  $('#ajRegraCams').innerHTML = cams.map(c => caixa('cam', c.id, c.name, !!r && r.cameras.includes(c.id))).join('');
+  $('#ajRegraZonas').innerHTML = zonas.map(z => caixa('zona', z, z, !!r && r.zonas.includes(z))).join('');
+  $('#ajRegraZonasBloco').hidden = !zonas.length;
+  if (r) {
+    f.id.value = r.id; f.nome.value = r.nome; f.ligada.checked = r.ligada;
+    f.de.value = r.horario ? r.horario.de : ''; f.ate.value = r.horario ? r.horario.ate : '';
+    f.casa.value = r.casa; f.destino.value = r.destino;
+  }
+  abreModal('#ajRegraModal');
+}
+async function salvarRegra(e) {
+  e.preventDefault();
+  const f = e.target;
+  const tipos = marcados('#ajRegraTipos');
+  if (!tipos.length) return ctx.toast('Marque pelo menos um tipo de alerta');
+  if (!!f.de.value !== !!f.ate.value) return ctx.toast('Preencha os dois horários ou deixe os dois em branco');
+  const nova = { id: f.id.value || undefined, nome: f.nome.value, ligada: f.ligada.checked, tipos,
+    cameras: marcados('#ajRegraCams'), zonas: marcados('#ajRegraZonas'),
+    horario: f.de.value ? { de: f.de.value, ate: f.ate.value } : null,
+    casa: f.casa.value, destino: f.destino.value };
+  const regras = (st.config.regras || []).slice();
+  const i = regras.findIndex(r => r.id === nova.id);
+  if (i >= 0) regras[i] = nova; else regras.push(nova);
+  $('#ajRegraModal').hidden = true;
+  await salvar({ regras }, 'Regra salva');
+}
+async function excluirRegra() {
+  if (!confirm('Excluir esta regra?')) return;
+  const id = $('#ajRegraForm').id.value;
+  $('#ajRegraModal').hidden = true;
+  await salvar({ regras: (st.config.regras || []).filter(r => r.id !== id) }, 'Regra excluída');
+}
+async function subirRegra(id) {
+  const regras = (st.config.regras || []).slice();
+  const i = regras.findIndex(r => r.id === id);
+  if (i < 1) return;
+  [regras[i - 1], regras[i]] = [regras[i], regras[i - 1]];
+  await salvar({ regras }, 'Ordem das regras salva');
+}
+
 // ---- IA -----------------------------------------------------------------------
 function renderIa() {
   const f = $('#ajIa');
@@ -541,10 +665,12 @@ function renderDeteccao() {
   f.detectCooldownSec.value = Math.round((c.detectCooldownMs || 4000) / 1000);
   f.presenceIntervalSec.value = c.presenceIntervalSec ?? '';
   f.yoloModel.value = c.yoloModel ?? '';
+  f.veiculo.checked = (c.detectClasses || []).includes('veiculo');
+  f.animal.checked = (c.detectClasses || []).includes('animal');
 }
 
 // ---- triagem ----------------------------------------------------------------
-const REGRA_NOME = { confianca: 'confiança baixa', longe: 'longe demais', passagem: 'passou reto', enxurrada: 'enxurrada' };
+const REGRA_NOME = { confianca: 'confiança baixa', longe: 'longe demais', passagem: 'passou reto', enxurrada: 'enxurrada', regra: 'regra da casa' };
 function renderTriagem() {
   const t = st.triagem || {};
   const porRegra = Object.entries(t.porRegra || {}).sort((a, b) => b[1] - a[1]);
@@ -636,6 +762,10 @@ function ligar() {
     if (ed) return abrirCamera(st.config.cameras.find(c => c.id === ed.dataset.ajEditar));
     const zn = e.target.closest('[data-aj-zonas]');
     if (zn) return abrirZonas(zn.dataset.ajZonas);
+    const sobe = e.target.closest('[data-aj-regra-sobe]');
+    if (sobe) return subirRegra(sobe.dataset.ajRegraSobe);
+    const rg = e.target.closest('[data-aj-regra]');
+    if (rg) return abrirRegra((st.config.regras || []).find(r => r.id === rg.dataset.ajRegra) || null);
     const ps = e.target.closest('[data-aj-pessoa]');
     if (ps) return abrirPessoa((st.presence.pessoas || []).find(p => p.id === ps.dataset.ajPessoa));
     if (e.target.id === 'ajDesvincular') return desvincular();
@@ -680,6 +810,9 @@ function ligar() {
   $('#ajEsteAparelho').addEventListener('click', esteAparelho);
   $('#ajMacs').addEventListener('click', (e) => { if (e.target.dataset.mac) addMac(e.target.dataset.mac); });
   $('#ajPessoaForm').addEventListener('submit', salvarPessoa);
+  $('#ajAddRegra').addEventListener('click', () => abrirRegra(null));
+  $('#ajRegraForm').addEventListener('submit', salvarRegra);
+  $('#ajRegraExcluir').addEventListener('click', excluirRegra);
   $('#ajPessoaExcluir').addEventListener('click', excluirPessoa);
 
   // avisos
@@ -745,7 +878,8 @@ function ligar() {
     const f = e.target;
     salvar({ detectMinScore: +f.detectMinScore.value, detectIntervalSec: +f.detectIntervalSec.value,
       detectCooldownMs: (+f.detectCooldownSec.value) * 1000, presenceIntervalSec: +f.presenceIntervalSec.value,
-      yoloModel: f.yoloModel.value }, 'Detecção salva');
+      yoloModel: f.yoloModel.value,
+      detectClasses: ['veiculo', 'animal'].filter(g => f[g].checked) }, 'Detecção salva');
   });
 
   $('#ajTriagem').addEventListener('submit', (e) => {

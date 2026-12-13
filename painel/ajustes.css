@@ -151,3 +151,8 @@ a.btn-lamp { color: #1A1204; }
   .aj-pessoa { flex-wrap: wrap; }
   .aj-pessoa .aj-mudo { margin-left: 19px; text-align: left; width: 100%; }
 }
+
+/* regras da casa: a linha da regra + o botao de subir */
+.aj-regra { display: flex; align-items: center; gap: 6px; }
+.aj-regra .aj-pessoa { flex: 1 1 auto; min-width: 0; }
+.aj-regra .btn { flex: none; }
