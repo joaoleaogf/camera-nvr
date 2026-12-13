@@ -16,8 +16,9 @@ Colunas da tabela:
   a mais         quadros em que o modelo vê pessoa e a referência não (candidatos a falso alarme)
   perdidos       quadros em que a referência vê pessoa e o modelo não
 
-Se existir <amostra>/anotacoes.csv (feito com anotar.py), acrescenta uma segunda tabela: quantos
-quadros cada modelo errou contra a marcação humana, inclusive o de produção.
+Se existir <amostra>/anotacoes.csv (feito com anotar.py), acrescenta uma segunda tabela: em
+limiares fixos, em quantos quadros cada modelo (inclusive o de produção) não viu a pessoa e
+quantos alarmes falsos deu, contra a marcação humana.
 
 O que gera: <resultados>/RESUMO.md e <resultados>/comparacao.csv.
 Uso: python comparar.py <pasta de resultados> [--amostra dados] [--limiar 0.45] [--limiar-ref 0.45]
@@ -32,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 IOU_MIN = 0.5
+LIMIARES_HUMANO = (0.25, 0.35, 0.45, 0.55)
 
 
 def iou(a, b) -> float:
@@ -100,6 +102,9 @@ def main() -> None:
         with open(arq_anot, encoding="utf-8") as f:
             humano = {l["arquivo"]: l["pessoa"] == "sim" for l in csv.DictReader(f) if l["pessoa"] in ("sim", "nao")}
 
+    sem_marca_vazios = [q for q in arquivos if q not in humano
+                        and not any(c[4] >= a.limiar_ref for c in ref.get(q, []))] if humano else []
+
     linhas = []
     for pasta in pastas:
         det = json.loads((pasta / "deteccoes.json").read_text())
@@ -120,11 +125,11 @@ def main() -> None:
         for p, qs in periodos.items():
             r = avaliar(det, ref, melhor_l, a.limiar_ref, qs)
             linha[f"a_mais_{p}"], linha[f"perdidos_{p}"] = r["a_mais"], r["perdidos"]
-        # contra a marcação humana, no limiar de maior F1 (a produção, no dela)
-        lim = a.limiar_ref if pasta == ref_pasta else melhor_l
-        ve = {q: any(c[4] >= lim for c in det.get(q, [])) for q in humano}
-        linha["falso_alarme"] = sum(ve[q] and not humano[q] for q in humano)
-        linha["nao_viu"] = sum(humano[q] and not ve[q] for q in humano)
+        # contra a marcação humana, em limiares fixos (o limiar* foi ajustado à produção, não serve aqui)
+        for lim in LIMIARES_HUMANO:
+            ve = {q: any(c[4] >= lim for c in det.get(q, [])) for q in arquivos}
+            linha[f"nao_viu_{lim}"] = sum(humano[q] and not ve[q] for q in humano)
+            linha[f"falso_{lim}"] = sum(ve[q] and not humano[q] for q in humano) + sum(ve[q] for q in sem_marca_vazios)
         linhas.append(linha)
     linhas.sort(key=lambda l: (not l["modelo"].startswith("producao_"), l["e2e_ms"]))
 
@@ -158,11 +163,16 @@ def main() -> None:
         com = sum(humano.values())
         txt += ["", "## Contra a marcação feita por gente", "",
                 f"{len(humano)} quadros marcados à mão ({com} com pessoa, {len(humano) - com} sem; os em dúvida ficam de fora). "
-                "São os quadros em que algum modelo discordou da produção, então aqui a produção também pode errar. "
-                "Cada modelo no seu limiar\\*; a produção no dela.", "",
-                "| Modelo | e2e ms | alarme falso | não viu a pessoa | erros |", "|---|---|---|---|---|"]
-        for l in sorted(linhas, key=lambda l: (l["falso_alarme"] + l["nao_viu"], l["e2e_ms"])):
-            txt.append(f"| {l['modelo']} | {l['e2e_ms']} | {l['falso_alarme']} | {l['nao_viu']} | {l['falso_alarme'] + l['nao_viu']} |")
+                "São os quadros em que algum modelo discordou da produção: os casos difíceis, não a amostra inteira.", "",
+                "Cada célula é **não viu · alarme falso** naquele limiar de pontuação. \"Não viu\" = quadros marcados com pessoa "
+                f"em que o modelo não achou ninguém (de {com}). \"Alarme falso\" = quadros marcados sem pessoa em que o modelo "
+                f"achou alguém, mais os {len(sem_marca_vazios)} quadros não marcados em que a produção não vê ninguém "
+                "(esses não foram conferidos por gente: é uma estimativa).", "",
+                "| Modelo | e2e ms | " + " | ".join(f"limiar {l}" for l in LIMIARES_HUMANO) + " |",
+                "|---|---|" + "---|" * len(LIMIARES_HUMANO)]
+        for l in linhas:
+            txt.append(f"| {l['modelo']} | {l['e2e_ms']} | " +
+                       " | ".join(f"{l[f'nao_viu_{x}']} · {l[f'falso_{x}']}" for x in LIMIARES_HUMANO) + " |")
     txt += ["", "Modelos e amostra identificados por sha256 em cada `manifesto.json`.", ""]
     (a.resultados / "RESUMO.md").write_text("\n".join(txt), encoding="utf-8")
     print("\n".join(txt[11:]))

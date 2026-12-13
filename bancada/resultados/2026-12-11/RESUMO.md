@@ -33,4 +33,34 @@ Sufixo `_borda` = quadro completado com borda preta em vez de esticado até o qu
 | yolov8n_fp32_640_borda | 50.5 | 72.7 | 0.875 | 0.955 | 0.913 | 0.55 | 0.936 | 4 · 0 | 2 · 1 |
 | yolov8n_fp32_640 | 52.0 | 69.5 | 0.941 | 0.545 | 0.691 | 0.25 | 0.730 | 9 · 0 | 15 · 5 |
 
+## Contra a marcação feita por gente
+
+90 quadros marcados à mão (57 com pessoa, 33 sem; os em dúvida ficam de fora). São os quadros em que algum modelo discordou da produção: os casos difíceis, não a amostra inteira.
+
+Cada célula é **não viu · alarme falso** naquele limiar de pontuação. "Não viu" = quadros marcados com pessoa em que o modelo não achou ninguém (de 57). "Alarme falso" = quadros marcados sem pessoa em que o modelo achou alguém, mais os 174 quadros não marcados em que a produção não vê ninguém (esses não foram conferidos por gente: é uma estimativa).
+
+| Modelo | e2e ms | limiar 0.25 | limiar 0.35 | limiar 0.45 | limiar 0.55 |
+|---|---|---|---|---|---|
+| producao_yolo11n_onnx_640 | 67.3 | 14 · 3 | 14 · 1 | 19 · 0 | 24 · 0 |
+| yolov8n_int8_320 | 11.8 | 36 · 18 | 39 · 16 | 40 · 13 | 46 · 7 |
+| yolov8n_int8_320_borda | 13.0 | 15 · 3 | 22 · 1 | 30 · 1 | 32 · 0 |
+| yolov8n_fp32_320 | 14.2 | 31 · 18 | 36 · 18 | 37 · 15 | 41 · 12 |
+| yolov8n_fp32_320_borda | 16.0 | 13 · 2 | 21 · 1 | 26 · 1 | 30 · 0 |
+| ssd_mobilenet_v1_int8_300 | 16.1 | 14 · 5 | 23 · 1 | 28 · 1 | 39 · 0 |
+| ssd_mobilenet_v1_fp32_300 | 17.6 | 13 · 4 | 25 · 2 | 32 · 1 | 40 · 0 |
+| ssd_mobilenet_v1_int8_300_borda | 17.6 | 19 · 2 | 25 · 0 | 30 · 0 | 36 · 0 |
+| ssd_mobilenet_v1_fp32_300_borda | 19.2 | 20 · 2 | 25 · 0 | 32 · 0 | 37 · 0 |
+| efficientdet_lite0_int8_320 | 21.1 | 29 · 8 | 34 · 3 | 44 · 0 | 57 · 0 |
+| efficientdet_lite0_int8_320_borda | 22.9 | 10 · 7 | 16 · 1 | 23 · 1 | 57 · 0 |
+| efficientdet_lite0_fp32_320 | 24.2 | 23 · 14 | 30 · 2 | 42 · 0 | 46 · 0 |
+| yolov8n_int8_480_borda | 24.7 | 14 · 3 | 20 · 0 | 23 · 0 | 27 · 0 |
+| efficientdet_lite0_fp32_320_borda | 24.8 | 10 · 14 | 11 · 2 | 21 · 1 | 25 · 0 |
+| yolov8n_int8_480 | 24.9 | 33 · 3 | 37 · 0 | 44 · 0 | 46 · 0 |
+| yolov8n_fp32_480_borda | 31.5 | 12 · 4 | 13 · 1 | 18 · 0 | 24 · 0 |
+| yolov8n_fp32_480 | 33.2 | 29 · 2 | 34 · 0 | 36 · 0 | 44 · 0 |
+| yolov8n_int8_640_borda | 35.0 | 10 · 4 | 12 · 4 | 13 · 1 | 19 · 0 |
+| yolov8n_int8_640 | 38.3 | 40 · 3 | 44 · 2 | 46 · 0 | 48 · 0 |
+| yolov8n_fp32_640_borda | 50.5 | 10 · 7 | 11 · 2 | 12 · 2 | 18 · 0 |
+| yolov8n_fp32_640 | 52.0 | 37 · 7 | 42 · 3 | 43 · 0 | 48 · 0 |
+
 Modelos e amostra identificados por sha256 em cada `manifesto.json`.
