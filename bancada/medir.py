@@ -10,6 +10,8 @@ além do tempo de CPU do processo e da memória residente. Os modelos são:
              com o Detector de src/bench/deteccao.py, sem nenhuma alteração. Cada um é medido
              de duas formas: quadro esticado até o quadrado (como no artigo) e completado com
              borda preta (sufixo _borda), que é como a produção faz.
+  extras     com --onnx-extras, o mesmo YOLO11n exportado em outros tamanhos de entrada
+             (yolo11n_onnx_<res>.onnx), medido com as mesmas contas do de produção.
 O quadro chega como a câmera entrega (640 de largura, RGB); reduzir para a entrada do modelo
 conta como pré-processamento. Não fala com as câmeras nem com o NVR.
 
@@ -69,9 +71,10 @@ def maquina() -> dict:
 
 
 class Producao:
-    """YOLO11n ONNX como em web/lib/yolo.js: borda preta até 640, pessoa tem de ser a melhor classe."""
+    """YOLO11n ONNX como em web/lib/yolo.js: borda preta até o tamanho de entrada do modelo
+    (640 no de produção), pessoa tem de ser a melhor classe."""
 
-    TAMANHO, IOU_NMS, MAX = 640, 0.45, 32
+    IOU_NMS, MAX = 0.45, 32
 
     def __init__(self, caminho: Path, threads: int):
         import onnxruntime as ort
@@ -80,6 +83,9 @@ class Producao:
         op.intra_op_num_threads = threads
         self.sessao = ort.InferenceSession(str(caminho), op, providers=["CPUExecutionProvider"])
         self.entrada = self.sessao.get_inputs()[0].name
+        # o tamanho vem do próprio arquivo ([1, 3, N, N]); exportação dinâmica cai em 640
+        lado = self.sessao.get_inputs()[0].shape[2]
+        self.TAMANHO = lado if isinstance(lado, int) and lado > 0 else 640
 
     def preprocessar(self, quadro: np.ndarray) -> np.ndarray:
         h, w = quadro.shape[:2]
@@ -190,6 +196,9 @@ def main() -> None:
     ap.add_argument("--modelos", type=Path, default=None, help="pasta dos .tflite (padrão: <pesquisa>/models)")
     ap.add_argument("--onnx", type=Path, default=Path("/mnt/c/CameraGravacoes/bin/yolo11n.onnx"),
                     help="modelo em uso no gravador")
+    ap.add_argument("--onnx-extras", type=Path, default=None,
+                    help="pasta com outros ONNX do mesmo modelo de produção em outros tamanhos de "
+                         "entrada (arquivos yolo11n_onnx_<res>.onnx); o nome do arquivo vira o do modelo")
     ap.add_argument("--saida", type=Path, default=None, help="padrão: resultados/<data de hoje>")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--proporcao", choices=["esticar", "borda", "ambas"], default="ambas",
@@ -213,6 +222,9 @@ def main() -> None:
         combos.append(("producao_yolo11n_onnx_640", a.onnx, None, False))
     else:
         print(f"aviso: {a.onnx} não existe; sem a referência de produção")
+    if a.onnx_extras:
+        for arq in sorted(a.onnx_extras.glob("yolo11n_onnx_*.onnx")):
+            combos.append((arq.stem, arq, None, False))
     for arq in sorted(modelos_dir.glob("*.tflite")):
         m = PADRAO_TFLITE.match(arq.name)
         if m and a.proporcao in ("esticar", "ambas"):

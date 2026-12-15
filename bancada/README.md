@@ -45,6 +45,30 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 Rode `medir.py` com a máquina parada: qualquer outra carga entra no tempo medido.
 
+### O mesmo modelo de produção em outros tamanhos de entrada
+
+O gravador descobre o tamanho de entrada pelo próprio `.onnx` (`web/lib/yolo.js`), então dá
+para trocar o YOLO11n de 640 por uma exportação menor. Para medir antes de trocar:
+
+```sh
+# ambiente só para exportar (Ultralytics é AGPL-3.0, como este projeto); torch só de CPU
+uv venv --python 3.12 ~/venv-export
+uv pip install --python ~/venv-export/bin/python --torch-backend cpu \
+  ultralytics==8.4.215 torch==2.14.1 onnx onnxslim onnxruntime==1.32.0
+mkdir modelos && cd modelos
+for T in 640 480 320; do
+  ~/venv-export/bin/yolo export model=yolo11n.pt format=onnx imgsz=$T opset=17 simplify=True
+  mv yolo11n.onnx yolo11n_onnx_$T.onnx
+done
+
+cd <este repositório>/bancada
+.venv/bin/python medir.py --modelos <pasta vazia> --onnx-extras <pasta modelos> --saida resultados/<data>
+.venv/bin/python comparar.py resultados/<data>
+```
+
+O de 640 exportado serve de conferência: tem de dar o mesmo resultado do de produção.
+Medição de 2026-12-14 em `resultados/2026-12-14/RESUMO.md`.
+
 ## Como ler o resultado
 
 - A referência da comparação é o **modelo de produção**, não uma anotação feita por gente.
