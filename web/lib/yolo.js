@@ -20,7 +20,10 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 
-const TAMANHO = 640;         // entrada do modelo (quadrada)
+// Entrada do modelo (quadrada). O tamanho vem do proprio arquivo .onnx: o mesmo
+// YOLO exportado em 480 ou 320 roda mais rapido e o gravador se ajusta sozinho
+// (medicoes em bancada/resultados). Estes sao os que ele sabe reconhecer.
+const TAMANHOS = [640, 480, 320];
 // Grupos de classes do COCO que o painel sabe pedir. O modelo conhece 80; o
 // resto (guarda-chuva, hidrante, pizza) nao e motivo de alerta numa casa.
 // Carro, onibus e caminhao ficam no mesmo grupo de proposito: o modelo troca um
@@ -67,6 +70,7 @@ class Yolo {
     this.sessao = null;
     this.carregando = null;
     this.entrada = null;
+    this.tamanho = TAMANHOS[0];
     this.erro = null;
     this.ocupado = 0;
   }
@@ -82,7 +86,25 @@ class Yolo {
       return { ok: false, motivo: `modelo nao encontrado em ${modelo || '(vazio)'}` };
     }
     if (this.erro) return { ok: false, motivo: this.erro };
-    return { ok: true, modelo, carregado: !!this.sessao };
+    return { ok: true, modelo, carregado: !!this.sessao, entrada: this.sessao ? this.tamanho : null };
+  }
+
+  // Lado da entrada do modelo. Primeiro pergunta ao arquivo; se esta versao do
+  // onnxruntime nao disser (ou a exportacao for dinamica), experimenta os
+  // tamanhos conhecidos com um quadro preto e fica com o primeiro que roda.
+  async _tamanhoDoModelo(sessao, ORT) {
+    try {
+      const forma = sessao.inputMetadata && sessao.inputMetadata[0] && sessao.inputMetadata[0].shape;
+      const lado = forma && Number(forma[2]);
+      if (Number.isInteger(lado) && lado >= 64 && lado === Number(forma[3])) return lado;
+    } catch (_) { /* cai na tentativa abaixo */ }
+    for (const t of TAMANHOS) {
+      try {
+        await sessao.run({ [sessao.inputNames[0]]: new ORT.Tensor('float32', new Float32Array(3 * t * t), [1, 3, t, t]) });
+        return t;
+      } catch (_) { /* tamanho errado para este arquivo: tenta o proximo */ }
+    }
+    throw new Error('nao consegui descobrir o tamanho de entrada do modelo');
   }
 
   disponivel() { return this.status().ok; }
@@ -102,7 +124,8 @@ class Yolo {
         executionProviders: ['cpu'], graphOptimizationLevel: 'all'
       });
       this.entrada = s.inputNames[0];
-      this.log('detect', `modelo carregado em ${Date.now() - t0} ms (${this.getConfig().yoloModel})`);
+      this.tamanho = await this._tamanhoDoModelo(s, ORT);
+      this.log('detect', `modelo carregado em ${Date.now() - t0} ms (${this.getConfig().yoloModel}, entrada ${this.tamanho})`);
       return s;
     })();
     try { this.sessao = await this.carregando; return this.sessao; }
@@ -110,9 +133,11 @@ class Yolo {
     finally { this.carregando = null; }
   }
 
-  // JPEG -> Float32 [1,3,640,640] normalizado, com a borda preta que mantem a
-  // proporcao. Devolve tambem a escala/borda para desfazer a conta nas caixas.
+  // JPEG -> Float32 [1,3,N,N] normalizado (N = entrada do modelo), com a borda
+  // preta que mantem a proporcao. Devolve tambem a escala/borda para desfazer a
+  // conta nas caixas.
   _preparar(jpeg) {
+    const TAMANHO = this.tamanho;
     const dim = tamanhoJpeg(jpeg);
     if (!dim || !dim.w || !dim.h) return Promise.reject(new Error('JPEG ilegivel'));
     const escala = Math.min(TAMANHO / dim.w, TAMANHO / dim.h);
@@ -165,7 +190,7 @@ class Yolo {
     this.ocupado++;
     let saida;
     try {
-      const tensor = new ORT.Tensor('float32', prep.dados, [1, 3, TAMANHO, TAMANHO]);
+      const tensor = new ORT.Tensor('float32', prep.dados, [1, 3, this.tamanho, this.tamanho]);
       const r = await sessao.run({ [this.entrada]: tensor });
       saida = r[Object.keys(r)[0]];
     } finally { this.ocupado--; }
