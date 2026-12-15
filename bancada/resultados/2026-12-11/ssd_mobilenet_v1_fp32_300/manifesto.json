@@ -1,0 +1,25 @@
+{
+  "maquina": {
+    "cpu": "AMD Ryzen 5 4600G with Radeon Graphics",
+    "arquitetura": "x86_64",
+    "nucleos_visiveis": 12,
+    "memoria_gb": 7.4,
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "python": "3.12.16"
+  },
+  "threads": 4,
+  "aquecimento": 20,
+  "quadros": 300,
+  "amostra_sha256": "49ffae8c138dda5b01ebddc2499e49bcb8438e34778ced61f8c7c596c78404f3",
+  "versoes": {
+    "numpy": "2.5.5",
+    "pillow": "13.0.0",
+    "ai-edge-litert": "2.3.0",
+    "onnxruntime": "1.32.0"
+  },
+  "modelo": "ssd_mobilenet_v1_fp32_300",
+  "proporcao": "esticar",
+  "arquivo": "ssd_mobilenet_v1_fp32_300.tflite",
+  "modelo_sha256": "8ff0d6013798202dc46fb80fc34acdac6f6372e95156cc1731310f531efee4c0",
+  "data_utc": "2026-12-11T19:40:30Z"
+}

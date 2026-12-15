@@ -1,5 +1,9 @@
 # camera-nvr
 
+> **Quer montar na sua casa?** O passo a passo completo — câmeras, gravação 24/7,
+> alerta de pessoa, quem está em casa, acesso de fora e app no celular — está em
+> **[docs/COMO-MONTAR.md](docs/COMO-MONTAR.md)**.
+
 NVR caseiro para câmeras IP **Xiongmai / XMeye (app iCSee)** — firmware `H264DVR`,
 vídeo **HEVC/H.265** via RTSP local. Grava 24/7 no PC com **ffmpeg**, em segmentos
 `.mkv` de 1 hora, com **retenção automática** e **reinício automático** se a câmera cair.
@@ -9,6 +13,19 @@ Sem dependências além do ffmpeg. Feito para **Windows** (Tarefas Agendadas).
 > **Painel web** (`web/`): há também um controlador via navegador — iniciar/parar
 > gravação, configurar retenção e pasta destino, adicionar câmeras e **ver ao vivo**.
 > Node.js puro (zero dependências npm). Veja [web/README.md](web/README.md).
+>
+> **Painel remoto** (`painel/`): o mesmo servidor, visto de fora de casa — site
+> estático na Vercel pelo Cloudflare Tunnel, com ao vivo em tela cheia e uma linha
+> do tempo de quadros para navegar nas gravações. Veja [painel/README.md](painel/README.md).
+>
+> **Alertas**: o servidor avisa quando aparece **gente** (alarme da câmera →
+> confirmação por YOLO → zona → triagem), quando a câmera fica **cega**, e quem
+> **chegou ou saiu de casa** (pelo celular no Wi-Fi, não por rosto). O aviso chega
+> no celular por Web Push, com a foto e a pessoa circulada. A **triagem** decide o
+> que merece virar alerta (confiança, tamanho da pessoa no quadro, permanência,
+> teto por hora); o que ela deixa de fora continua gravado e fica em
+> **Alertas → Tudo**, com o motivo. Veja
+> [web/README.md](web/README.md#alertas-pessoa-detectada-e-quem-está-em-casa).
 
 ## Como funciona
 
@@ -50,6 +67,15 @@ Sem dependências além do ffmpeg. Feito para **Windows** (Tarefas Agendadas).
    ```
 
 Pronto. As gravações aparecem em `%OUT_BASE%\<nome_da_camera>\`.
+
+## Licença
+
+**AGPL-3.0.** O detector de pessoas usa o YOLO11 da Ultralytics, que é AGPL-3.0, e
+o projeto acompanha. Na prática: pode usar, modificar e distribuir à vontade; se
+você oferecer uma versão **modificada** para outras pessoas usarem pela rede,
+precisa oferecer o código dela também (o painel já tem o link "Código-fonte" no
+menu para isso). As versões até o commit `a088fcc` foram publicadas sob MIT e
+continuam valendo assim para quem as pegou.
 
 ## Descobrir a URL RTSP / credenciais
 

@@ -9,6 +9,8 @@ const path = require('path');
 
 const IDLE_MS = 30000;   // encerra a conversao se ninguem pedir segmentos por 30s
 const MAX_SESSIONS = 4;  // limite de conversoes simultaneas
+const READ_RATE = 10;    // converte no maximo 10x o tempo real (o painel toca ate 8x)
+const BURST_S = 15;      // ...mas os primeiros 15 s saem sem freio (playlist na hora)
 
 class Playback {
   constructor(getConfig, log) {
@@ -47,6 +49,13 @@ class Playback {
     const gpu = cfg.liveHardware === 'cuda';
     const args = [
       ...(gpu ? ['-hwaccel', 'cuda'] : []),
+      // Sem limite de velocidade o ffmpeg converte o resto do arquivo inteiro na
+      // frente do player: medido em 73x tempo real, 30 min de video e 463 MB de
+      // .ts em 25 s -- para assistir 10 s. E sao ate 4 sessoes ao mesmo tempo.
+      // Com a rajada inicial o primeiro playlist sai na mesma hora, e 10x tempo
+      // real fica na frente de quem assiste mesmo a 8x (o painel acelera ate
+      // isso), ainda ~7x menos trabalho que sem freio.
+      '-readrate_initial_burst', String(BURST_S), '-readrate', String(READ_RATE),
       '-ss', String(ss), '-i', fp,
       '-map', '0:v:0', '-map', '0:a:0?',
       ...(gpu ? ['-c:v', 'h264_nvenc', '-preset', 'p2'] : ['-c:v', 'libx264', '-preset', 'veryfast']),
