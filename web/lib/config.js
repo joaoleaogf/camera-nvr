@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const regras = require('./regras');
+const telegram = require('./telegram');
 
 const CONFIG_PATH = (() => {
   if (process.env.NVR_CONFIG) return process.env.NVR_CONFIG;
@@ -61,6 +62,7 @@ const DEFAULTS = {
   hub: null,               // { casa, casaNome, por, em, jwks } depois de vincular
   ia: { ligado: false, chave: '' },  // descricao do alerta por IA (so a foto sai de casa);
                                      // a chave diz o provedor: AIza... Google, sk-ant-... Anthropic
+  telegram: { token: '', chatId: '' },  // bot que avisa por Telegram (so por regra; ver lib/telegram.js)
 
   cameras: []            // { id, name, ip, model, user, pass, recordStream, liveStream,
                          //   invertPan, invertTilt, detect, detectStream, zones }
@@ -80,6 +82,7 @@ function load() {
   cfg.triagem = normalizeTriagem(raw.triagem);
   cfg.detectClasses = normalizeClasses(raw.detectClasses);
   cfg.regras = regras.normalizar(raw.regras);
+  cfg.telegram = telegram.normalizar(raw.telegram);
   return cfg;
 }
 
@@ -90,6 +93,7 @@ function save(cfg) {
   clean.triagem = normalizeTriagem(cfg.triagem);
   clean.detectClasses = normalizeClasses(cfg.detectClasses);
   clean.regras = regras.normalizar(cfg.regras);
+  clean.telegram = telegram.normalizar(cfg.telegram);
   const tmp = CONFIG_PATH + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(clean, null, 2));
   fs.renameSync(tmp, CONFIG_PATH);
@@ -285,6 +289,8 @@ function sanitize(cfg, completo = true) {
   }));
   // a chave da IA nunca sai daqui: o painel so precisa saber se existe
   out.ia = { ligado: !!(cfg.ia && cfg.ia.ligado), temChave: !!(cfg.ia && cfg.ia.chave) };
+  // o token do bot tambem fica: o painel so mostra se existe e qual a conversa
+  out.telegram = { temToken: !!(cfg.telegram && cfg.telegram.token), chatId: (cfg.telegram && cfg.telegram.chatId) || '' };
   // a chave privada do push nao tem o que fazer no navegador; a publica sim
   out.vapid = cfg.vapid && cfg.vapid.publicKey ? { publicKey: cfg.vapid.publicKey } : null;
   return out;

@@ -286,7 +286,8 @@ Ficam em **Ajustes → Avisos → Regras da casa** (`lib/regras.js`), e cada uma
   sinal, portão aberto, disco quase cheio;
 - **onde**: câmeras e zonas (nenhuma marcada = qualquer uma);
 - **quando**: um horário (pode atravessar a madrugada) e se a casa está vazia ou com gente;
-- **destino**: só registro, painel sem tocar, ou aviso no celular.
+- **destino**: só registro, painel sem tocar, ou aviso no celular;
+- **por onde avisar** (só no destino "aviso"): o app do painel (push), o Telegram, ou os dois.
 
 Vale a primeira regra que casar, de cima para baixo. O que não casar com nenhuma segue os
 interruptores de Avisos e as opções de cada câmera, como sempre: sem regras, nada muda.
@@ -295,6 +296,27 @@ Uma regra de aviso passa por cima dos interruptores, do "só registrar" da câme
 horário de silêncio. Ela não passa por cima da triagem.
 
 Teste sem câmera nem modelo: `node testes/testar-regras.js`.
+
+### Aviso por Telegram
+
+Além do push do painel, uma regra pode avisar por um bot do Telegram (`lib/telegram.js`):
+serve para um grupo da casa, onde todo mundo recebe sem instalar o app do painel.
+
+1. No Telegram, fale com **@BotFather**, mande `/newbot` e guarde o token que ele devolver.
+2. Em **Ajustes → Avisos → Telegram**, cole o token e salve.
+3. Mande `/start` para o bot (ou coloque o bot no grupo e mande `/start` lá).
+4. Clique em **Achar conversa**, escolha a conversa, salve e use **Mandar um teste**.
+5. Crie ou edite uma regra com destino "aviso" e marque **Telegram** em "por onde avisar".
+
+O que sai de casa é o texto do alerta e a foto dele, anexada; nunca o vídeo nem o ao vivo.
+O token fica no `nvr.config.json` e não volta para o navegador. O gravador só faz
+chamadas de saída para `api.telegram.org`: não abre porta nem recebe comando pelo bot.
+
+O Telegram só recebe o que uma regra mandar; sem regra, os avisos saem só pelo push. Se
+uma regra pedir Telegram com o bot ainda por configurar, ela avisa pelo app. Em grupo, o
+bot só enxerga comandos (como `/start`), por isso o passo 3.
+
+Teste sem bot nem internet (servidor falso local): `node testes/testar-telegram.js`.
 
 ### Zonas
 

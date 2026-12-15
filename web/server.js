@@ -31,6 +31,7 @@ const Ia = require('./lib/ia');
 const discover = require('./lib/discover');
 const Hub = require('./lib/hub');
 const regrasLib = require('./lib/regras');
+const Telegram = require('./lib/telegram');
 const wsLib = require('./lib/ws');
 
 // A interface e a mesma do painel publicado (pasta painel/, ao lado desta): em
@@ -70,6 +71,7 @@ const presence = new Presence(getConfig, log, events);
 const push = new Push(getConfig, saveParcial, log);
 const saude = new Saude(getConfig, log, { events, recorder, presence });
 const ia = new Ia(getConfig, log);
+const telegram = new Telegram(getConfig, log);
 const hub = new Hub(getConfig, saveParcial, log);
 
 // antes de gravar: camera em privacidade nao pode gravar nem os segundos ate a
@@ -109,10 +111,12 @@ events.on('event', async (ev) => {
   const camEv = ev.camId && cfg.cameras.find(c => c.id === ev.camId);
   const vazia = ev.meta && ev.meta.casaVazia;
   const destino = ev.triagem && ev.triagem.destino;
+  let canais = ['push'];
   if (destino) {
     // Uma regra da casa decidiu: ela vale mais que os interruptores de Avisos,
     // que o "so registrar" da camera e que o horario de silencio.
-    if (destino !== 'aviso' || !(ev.triagem.canais || []).includes('push')) return;
+    if (destino !== 'aviso') return;
+    canais = ev.triagem.canais || [];
   } else {
     if (!push.quer(ev.type)) return;
     // camera marcada como "so registrar": entra no feed, nao toca o celular
@@ -121,6 +125,13 @@ events.on('event', async (ev) => {
     // (servidor acabou de subir, ninguem cadastrado), avisa.
     if (camEv && camEv.notifyWhen === 'empty' && ev.type === 'person' && vazia === false) return;
   }
+  // Sem regra o aviso sai so pelo push, como sempre; o Telegram so entra
+  // quando uma regra marca o canal (e o bot esta configurado).
+  // Regra que pede Telegram com o bot ainda por configurar cai no push: um
+  // "aviso" nao pode sumir calado por causa de um canal desligado.
+  const vaiTelegram = canais.includes('telegram') && telegram.ligado();
+  const vaiPush = canais.includes('push') || (canais.includes('telegram') && !vaiTelegram);
+  if (!vaiPush && !vaiTelegram) return;
   const emCasa = presence.state().quantos;
   const titulo = ['person', 'vehicle', 'animal'].includes(ev.type)
     ? (ev.zone || nomeCamera(ev.camId) || 'Movimento') + (vazia ? ' · casa vazia' : '')
@@ -131,7 +142,7 @@ events.on('event', async (ev) => {
   // IA: so para alerta de pessoa que VAI tocar um celular (nao gasta com o que
   // fica so no feed). O aviso espera no maximo 6 s; se a descricao chegar
   // depois, ela ainda fica gravada no alerta (aparece no painel).
-  if (ev.type === 'person' && ev.snap && ia.ligada() && push.assinaturas.length) {
+  if (ev.type === 'person' && ev.snap && ia.ligada() && ((vaiPush && push.assinaturas.length) || vaiTelegram)) {
     const fp = events.snapPath(ev.snap);
     const pedido = (fp ? ia.descreverArquivo(fp) : Promise.resolve(null)).then((descricao) => {
       if (descricao) events.anotar(ev, { descricao });
@@ -142,11 +153,14 @@ events.on('event', async (ev) => {
   }
   // A foto vai como caminho com token de midia: o aviso chega no celular fora de
   // casa, onde nao ha cookie de sessao para uma imagem de outra origem.
-  push.enviar({
+  if (vaiPush) push.enviar({
     titulo, corpo, tipo: ev.type, id: ev.id, t: ev.t, camId: ev.camId,
     snap: ev.snap || null,
     snapUrl: ev.snap ? `/api/t/${mediaToken('morador')}/events/${encodeURIComponent(ev.snap)}/snap` : null
   }).catch(e => log('push', `falha ao enviar: ${e.message}`));
+  // No Telegram a foto vai anexada (o arquivo, nao um link): quem esta no grupo
+  // nao tem sessao no painel para abrir uma URL de dentro de casa.
+  if (vaiTelegram) telegram.enviar({ titulo, corpo, foto: ev.snap ? events.snapPath(ev.snap) : null });
 });
 
 // A cada varredura de presenca: aprende o MAC das cameras que ainda nao tem e
@@ -319,7 +333,7 @@ function pode(s, parts, method) {
   if (!s) return false;
   if (s.papel === 'dono') return true;
   const r = parts[1], cam = parts[3];
-  const configuracao = r === 'settings' || r === 'sync' || r === 'cleanup' || r === 'people' || r === 'ia' ||
+  const configuracao = r === 'settings' || r === 'sync' || r === 'cleanup' || r === 'people' || r === 'ia' || r === 'telegram' ||
     r === 'discover' || r === 'detect' || (r === 'hub' && parts[2] === 'vincular') ||
     (r === 'presence' && parts[2] === 'scan') || (r === 'push' && parts[2] === 'test') ||
     (r === 'cameras' && method !== 'GET' && (!parts[2] || !cam || cam === 'zones' || cam === 'reboot'));
@@ -540,6 +554,7 @@ async function handleApi(req, res, parts, query) {
       privacidade: privadas(),
       saude: soAoVivo ? null : saude.status(),
       ia: soVer ? undefined : ia.status(),
+      telegram: soVer ? undefined : telegram.status(),
       events: soAoVivo ? [] : events.list({ limit: 20, quem: sessao.email }),
       eventsUnseen: soAoVivo ? 0 : events.unseen(sessao.email),
       // "32 filtrados hoje": e o que faz alguem abrir a auditoria
@@ -583,6 +598,16 @@ async function handleApi(req, res, parts, query) {
         // chave vazia no formulario = manter a que ja esta; remover e explicito
         chave: b.ia.removerChave ? '' : (typeof b.ia.chave === 'string' && b.ia.chave.trim() ? b.ia.chave.trim() : atual.chave || '')
       };
+    }
+    if (b.telegram != null && typeof b.telegram === 'object') {
+      const atual = cfg.telegram || {};
+      const novo = typeof b.telegram.token === 'string' ? b.telegram.token.trim() : '';
+      if (novo && !Telegram.TOKEN.test(novo)) return json(res, 400, { error: 'esse não parece um token de bot (formato 123456:ABC…)' });
+      // token vazio no formulario = manter o que ja esta; remover e explicito.
+      // Trocar de bot zera a conversa: o id de um nao vale para o outro grupo.
+      const token = b.telegram.removerToken ? '' : (novo || atual.token || '');
+      const chatId = b.telegram.chatId != null ? String(b.telegram.chatId) : (novo && novo !== atual.token ? '' : atual.chatId || '');
+      cfg.telegram = Telegram.normalizar({ token, chatId });
     }
     cfg = configLib.save(cfg);
     recorder.sync();
@@ -849,6 +874,19 @@ async function handleApi(req, res, parts, query) {
     const descricao = await ia.descreverArquivo(events.snapPath(ultimo.snap));
     if (!descricao) return json(res, 502, { error: ia.status().erro || 'a IA não respondeu' });
     return json(res, 200, { descricao, alerta: ultimo.text, snap: ultimo.snap });
+  }
+
+  // ---- Telegram: achar a conversa e mandar um teste ----------------------------
+  if (parts[1] === 'telegram' && parts[2] === 'conversas' && method === 'GET') {
+    try {
+      const bot = await telegram.bot();
+      return json(res, 200, { bot, conversas: await telegram.conversas() });
+    } catch (e) { return json(res, 502, { error: e.message }); }
+  }
+  if (parts[1] === 'telegram' && parts[2] === 'testar' && method === 'POST') {
+    if (!telegram.ligado()) return json(res, 400, { error: 'salve o token e escolha a conversa antes de testar' });
+    const r = await telegram.enviar({ titulo: 'NVR de casa', corpo: 'Se você leu isto, os avisos pelo Telegram estão funcionando.' });
+    return r.enviado ? json(res, 200, { ok: true }) : json(res, 502, { error: r.erro || 'o Telegram não aceitou a mensagem' });
   }
 
   // ---- avisos no celular ----------------------------------------------------

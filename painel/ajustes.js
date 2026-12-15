@@ -106,6 +106,27 @@ function montar() {
       </div>
 
       <div class="glass aj-card">
+        <p class="aj-rotulo">Telegram: avisar um grupo ou uma pessoa</p>
+        <form id="ajTelegram" class="aj-form" autocomplete="off">
+          <p class="aj-ajuda">1. No Telegram, fale com <b>@BotFather</b>, mande <code>/newbot</code> e cole aqui o token que ele devolver. 2. Mande <code>/start</code> para o seu bot (ou coloque o bot no grupo da casa e mande <code>/start</code> lá). 3. Clique em “Achar conversa” e escolha para onde vão os avisos.</p>
+          <label class="aj-campo">Token do bot
+            <input name="token" type="password" spellcheck="false"></label>
+          <div class="aj-linha">
+            <label class="aj-campo">Conversa
+              <select name="chatId"><option value="">(nenhuma)</option></select></label>
+            <button type="button" class="btn" id="ajTgAchar">Achar conversa</button>
+          </div>
+          <p class="aj-ajuda">O texto e a <b>foto</b> do alerta saem de casa para o Telegram — nunca o vídeo nem o ao vivo. O token fica no PC e não volta para o painel. O Telegram só recebe o que uma <b>regra</b> abaixo mandar para ele.</p>
+          <p id="ajTgStatus" class="aj-ajuda"></p>
+          <div class="aj-botoes">
+            <button type="submit" class="btn btn-lamp">Salvar</button>
+            <button type="button" class="btn" id="ajTgTestar">Mandar um teste</button>
+            <button type="button" class="btn btn-quiet" id="ajTgRemover" hidden>Remover bot</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="glass aj-card">
         <div class="aj-cab"><p class="aj-rotulo">Regras da casa: para onde vai cada alerta</p>
           <button type="button" class="btn btn-lamp" id="ajAddRegra">+ Regra</button></div>
         <p class="aj-ajuda">Cada regra diz <b>o que</b> aconteceu, <b>onde</b>, <b>a que horas</b> e se tem gente em casa — e manda o alerta para um destino: <b>só registro</b> (fica em Alertas → Tudo), <b>painel</b> (entra na lista, sem tocar) ou <b>aviso no celular</b>. Vale a primeira regra que casar, de cima para baixo; o que não casar com nenhuma segue os interruptores acima.</p>
@@ -337,6 +358,14 @@ function montar() {
       <p class="aj-ajuda">Horário em branco = o dia todo. “22:00 até 06:00” atravessa a madrugada.</p>
       <label class="aj-campo">Mandar para
         <select name="destino"><option value="aviso">aviso no celular</option><option value="painel">painel, sem tocar</option><option value="registro">só registro</option></select></label>
+      <div id="ajRegraCanaisBloco">
+        <p class="aj-rotulo">Por onde avisar</p>
+        <div class="aj-checks">
+          <label class="aj-check"><input type="checkbox" name="canal" value="push"> App do painel (push)</label>
+          <label class="aj-check"><input type="checkbox" name="canal" value="telegram"> Telegram</label>
+        </div>
+        <p id="ajRegraCanaisDica" class="aj-ajuda" hidden>O bot do Telegram ainda não está configurado (Avisos → Telegram); até lá esta regra avisa pelo app.</p>
+      </div>
       <div class="aj-botoes">
         <button type="submit" class="btn btn-lamp">Salvar</button>
         <button type="button" class="btn" data-aj-fechar>Cancelar</button>
@@ -399,6 +428,7 @@ function render() {
   renderPessoas();
   renderAvisos();
   renderRegras();
+  renderTelegram();
   renderIa();
   renderGravacao();
   renderDeteccao();
@@ -549,7 +579,7 @@ function renderRegras() {
       <button type="button" class="aj-pessoa" data-aj-regra="${h(r.id)}">
         <span class="aj-ponto ${r.ligada ? 'ok' : 'apagado'}"></span>
         <span class="aj-pessoa-nome">${i + 1}. ${h(r.nome)}</span>
-        <span class="aj-mudo">${h(resumoRegra(r))} → ${REGRA_DESTINO[r.destino] || h(r.destino)}</span>
+        <span class="aj-mudo">${h(resumoRegra(r))} → ${REGRA_DESTINO[r.destino] || h(r.destino)}${r.destino === 'aviso' && (r.canais || []).includes('telegram') ? ((r.canais || []).includes('push') ? ' + Telegram' : ' (só Telegram)') : ''}</span>
       </button>
       <button type="button" class="btn btn-quiet" data-aj-regra-sobe="${h(r.id)}" title="Subir (vale a primeira que casar)" aria-label="Subir a regra ${h(r.nome)}" ${i ? '' : 'disabled'}>↑</button>
     </div>`).join('')
@@ -573,7 +603,18 @@ function abrirRegra(r) {
     f.de.value = r.horario ? r.horario.de : ''; f.ate.value = r.horario ? r.horario.ate : '';
     f.casa.value = r.casa; f.destino.value = r.destino;
   }
+  const canais = r && r.destino === 'aviso' && (r.canais || []).length ? r.canais : ['push'];
+  for (const c of $$('#ajRegraCanaisBloco input[name=canal]')) c.checked = canais.includes(c.value);
+  mostrarCanaisDaRegra();
   abreModal('#ajRegraModal');
+}
+// Os canais so fazem sentido quando o destino e "aviso".
+function mostrarCanaisDaRegra() {
+  const f = $('#ajRegraForm');
+  $('#ajRegraCanaisBloco').hidden = f.destino.value !== 'aviso';
+  const tg = $('#ajRegraCanaisBloco input[value=telegram]').checked;
+  const pronto = !!(st.config.telegram && st.config.telegram.temToken && st.config.telegram.chatId);
+  $('#ajRegraCanaisDica').hidden = !tg || pronto;
 }
 async function salvarRegra(e) {
   e.preventDefault();
@@ -581,7 +622,9 @@ async function salvarRegra(e) {
   const tipos = marcados('#ajRegraTipos');
   if (!tipos.length) return ctx.toast('Marque pelo menos um tipo de alerta');
   if (!!f.de.value !== !!f.ate.value) return ctx.toast('Preencha os dois horários ou deixe os dois em branco');
-  const nova = { id: f.id.value || undefined, nome: f.nome.value, ligada: f.ligada.checked, tipos,
+  const canais = f.destino.value === 'aviso' ? marcados('#ajRegraCanaisBloco') : [];
+  if (f.destino.value === 'aviso' && !canais.length) return ctx.toast('Marque por onde avisar');
+  const nova = { id: f.id.value || undefined, nome: f.nome.value, ligada: f.ligada.checked, tipos, canais,
     cameras: marcados('#ajRegraCams'), zonas: marcados('#ajRegraZonas'),
     horario: f.de.value ? { de: f.de.value, ate: f.ate.value } : null,
     casa: f.casa.value, destino: f.destino.value };
@@ -603,6 +646,27 @@ async function subirRegra(id) {
   if (i < 1) return;
   [regras[i - 1], regras[i]] = [regras[i], regras[i - 1]];
   await salvar({ regras }, 'Ordem das regras salva');
+}
+
+// ---- Telegram -----------------------------------------------------------------
+let tgConversas = [];   // o que o "Achar conversa" trouxe; some ao recarregar a aba
+function renderTelegram() {
+  const f = $('#ajTelegram');
+  const t = st.config.telegram || {};
+  const s = st.telegram || {};
+  $('#ajTgStatus').textContent = !t.temToken ? 'Nenhum bot configurado.'
+    : !t.chatId ? 'Token salvo. Falta escolher a conversa.'
+      : 'Bot pronto' + (s.ultimoEnvio ? ` · último aviso ${ha(s.ultimoEnvio)}` : '') + (s.erro ? ` · último erro: ${s.erro}` : '');
+  $('#ajTgRemover').hidden = !t.temToken;
+  $('#ajTgAchar').disabled = !t.temToken;
+  $('#ajTgTestar').disabled = !(t.temToken && t.chatId);
+  if (editando(f)) return;
+  f.token.placeholder = t.temToken ? '•••••••• (salvo; cole outro para trocar)' : '123456789:AA…';
+  const opcoes = tgConversas.slice();
+  if (t.chatId && !opcoes.some(c => c.id === t.chatId)) opcoes.unshift({ id: t.chatId, nome: `conversa ${t.chatId}`, tipo: '' });
+  f.chatId.innerHTML = '<option value="">(nenhuma)</option>' + opcoes.map(c =>
+    `<option value="${h(c.id)}">${h(c.nome)}${c.tipo ? ` (${h(c.tipo)})` : ''}</option>`).join('');
+  f.chatId.value = t.chatId || '';
 }
 
 // ---- IA -----------------------------------------------------------------------
@@ -829,6 +893,37 @@ function ligar() {
       const r = await ctx.api('push/test', { method: 'POST' });
       ctx.toast(`Enviado para ${r.enviados} aparelho(s)${r.removidos ? `, ${r.removidos} removido(s)` : ''}`);
     } catch (ex) { ctx.toast(ex.message); }
+  });
+
+  // Telegram
+  $('#ajRegraForm').destino.addEventListener('change', mostrarCanaisDaRegra);
+  $('#ajRegraCanaisBloco').addEventListener('change', mostrarCanaisDaRegra);
+  $('#ajTelegram').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    await salvar({ telegram: { token: f.token.value, chatId: f.chatId.value } }, 'Telegram salvo');
+    f.token.value = '';
+  });
+  $('#ajTgRemover').addEventListener('click', () => {
+    if (confirm('Remover o bot do Telegram deste gravador?')) { tgConversas = []; salvar({ telegram: { removerToken: true } }, 'Bot removido'); }
+  });
+  $('#ajTgAchar').addEventListener('click', async () => {
+    try {
+      const r = await ctx.api('telegram/conversas');
+      tgConversas = r.conversas || [];
+      const f = $('#ajTelegram');
+      const escolhida = f.chatId.value;
+      f.chatId.innerHTML = '<option value="">(nenhuma)</option>' + tgConversas.map(c =>
+        `<option value="${h(c.id)}">${h(c.nome)} (${h(c.tipo)})</option>`).join('');
+      f.chatId.value = tgConversas.some(c => c.id === escolhida) ? escolhida : (tgConversas.length === 1 ? tgConversas[0].id : '');
+      ctx.toast(tgConversas.length
+        ? `@${r.bot.usuario}: ${tgConversas.length} conversa(s). Escolha e salve.`
+        : `@${r.bot.usuario} ainda não recebeu mensagem. Mande /start para ele e tente de novo.`);
+    } catch (ex) { ctx.toast(ex.message); }
+  });
+  $('#ajTgTestar').addEventListener('click', async () => {
+    try { await ctx.api('telegram/testar', { method: 'POST' }); ctx.toast('Teste enviado pelo Telegram'); }
+    catch (ex) { ctx.toast(ex.message); }
   });
 
   // IA

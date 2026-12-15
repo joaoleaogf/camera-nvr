@@ -7,7 +7,8 @@
 //
 //   registro   fica so na auditoria (Alertas -> Tudo), como o que a triagem corta
 //   painel     entra na lista de alertas e no numero vermelho, sem tocar ninguem
-//   aviso      entra na lista e sai pelos canais escolhidos (hoje: push)
+//   aviso      entra na lista e sai pelos canais escolhidos: push (o app do
+//              painel) e/ou telegram (lib/telegram.js)
 //
 // As regras sao lidas de cima para baixo e vale a PRIMEIRA que casar. Se
 // nenhuma casar, o alerta segue o comportamento de sempre (Ajustes -> Avisos e
@@ -20,7 +21,7 @@
 
 const TIPOS = ['person', 'vehicle', 'animal', 'arrival', 'departure', 'tamper', 'offline', 'portao', 'disco', 'resumo'];
 const DESTINOS = ['registro', 'painel', 'aviso'];
-const CANAIS = ['push'];
+const CANAIS = ['push', 'telegram'];
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MAX_REGRAS = 40;
 
