@@ -287,7 +287,7 @@ Ficam em **Ajustes → Avisos → Regras da casa** (`lib/regras.js`), e cada uma
 - **onde**: câmeras e zonas (nenhuma marcada = qualquer uma);
 - **quando**: um horário (pode atravessar a madrugada) e se a casa está vazia ou com gente;
 - **destino**: só registro, painel sem tocar, ou aviso no celular;
-- **por onde avisar** (só no destino "aviso"): o app do painel (push), o Telegram, ou os dois.
+- **por onde avisar** (só no destino "aviso"): o app do painel (push), o Telegram, o e-mail, ou mais de um.
 
 Vale a primeira regra que casar, de cima para baixo. O que não casar com nenhuma segue os
 interruptores de Avisos e as opções de cada câmera, como sempre: sem regras, nada muda.
@@ -317,6 +317,27 @@ uma regra pedir Telegram com o bot ainda por configurar, ela avisa pelo app. Em 
 bot só enxerga comandos (como `/start`), por isso o passo 3.
 
 Teste sem bot nem internet (servidor falso local): `node testes/testar-telegram.js`.
+
+### Aviso por e-mail
+
+Uma regra também pode avisar por e-mail (`lib/email.js`): o gravador fala SMTP direto com
+o servidor da conta, sempre com TLS (SSL na 465 ou STARTTLS na 587), sem biblioteca.
+
+1. Use uma conta só para o gravador. No Gmail, ligue a verificação em duas etapas e crie
+   uma **senha de app** (Conta Google → Segurança → Senhas de app); no Outlook, idem.
+2. Em **Ajustes → Avisos → E-mail**, escolha o provedor (ou "Outro" e preencha servidor,
+   porta e segurança), a conta, a senha de app e para quem mandar (até 5 endereços).
+3. Salve e use **Mandar um teste**.
+4. Numa regra com destino "aviso", marque **E-mail** em "por onde avisar".
+
+Sai de casa o texto do alerta e a foto anexada, nunca o vídeo nem o ao vivo. A senha fica
+no `nvr.config.json` e não volta para o navegador. Para o provedor não bloquear a conta,
+há um teto de 30 e-mails por hora: o que passar não sai por e-mail (os outros canais da
+regra seguem) e o painel mostra quantos ficaram de fora. Se nenhum canal marcado numa
+regra estiver configurado, ela avisa pelo app.
+
+Teste sem conta nem internet (servidor SMTP falso local, com TLS de verdade se houver
+`openssl`): `node testes/testar-email.js`.
 
 ### Zonas
 

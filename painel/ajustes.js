@@ -127,6 +127,38 @@ function montar() {
       </div>
 
       <div class="glass aj-card">
+        <p class="aj-rotulo">E-mail: avisar uma caixa de entrada</p>
+        <form id="ajEmail" class="aj-form" autocomplete="off">
+          <p class="aj-ajuda">Use uma conta só para isso. No Gmail e no Outlook, a senha aqui é uma <b>senha de app</b> (Conta Google → Segurança → Senhas de app), não a senha normal.</p>
+          <div class="aj-linha">
+            <label class="aj-campo">Provedor
+              <select name="provedor"><option value="gmail">Gmail</option><option value="outlook">Outlook / Hotmail</option><option value="outro">Outro (SMTP)</option></select></label>
+            <label class="aj-campo">Servidor SMTP
+              <input name="host" spellcheck="false" placeholder="smtp.exemplo.com"></label>
+            <label class="aj-campo">Porta
+              <input name="porta" type="number" min="1" max="65535"></label>
+            <label class="aj-campo">Segurança
+              <select name="seguranca"><option value="ssl">SSL (465)</option><option value="starttls">STARTTLS (587)</option></select></label>
+          </div>
+          <div class="aj-linha">
+            <label class="aj-campo">Conta (usuário)
+              <input name="usuario" spellcheck="false" autocomplete="off"></label>
+            <label class="aj-campo">Senha
+              <input name="senha" type="password" spellcheck="false" autocomplete="new-password"></label>
+          </div>
+          <label class="aj-campo">Mandar para (até 5, separados por vírgula)
+            <input name="para" spellcheck="false" placeholder="voce@exemplo.com, casa@exemplo.com"></label>
+          <p class="aj-ajuda">O texto e a <b>foto</b> do alerta saem de casa por e-mail — nunca o vídeo nem o ao vivo. A senha fica no PC e não volta para o painel. No máximo 30 e-mails por hora, para o provedor não bloquear a conta. O e-mail só recebe o que uma <b>regra</b> abaixo mandar para ele.</p>
+          <p id="ajEmStatus" class="aj-ajuda"></p>
+          <div class="aj-botoes">
+            <button type="submit" class="btn btn-lamp">Salvar</button>
+            <button type="button" class="btn" id="ajEmTestar">Mandar um teste</button>
+            <button type="button" class="btn btn-quiet" id="ajEmRemover" hidden>Remover conta</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="glass aj-card">
         <div class="aj-cab"><p class="aj-rotulo">Regras da casa: para onde vai cada alerta</p>
           <button type="button" class="btn btn-lamp" id="ajAddRegra">+ Regra</button></div>
         <p class="aj-ajuda">Cada regra diz <b>o que</b> aconteceu, <b>onde</b>, <b>a que horas</b> e se tem gente em casa — e manda o alerta para um destino: <b>só registro</b> (fica em Alertas → Tudo), <b>painel</b> (entra na lista, sem tocar) ou <b>aviso no celular</b>. Vale a primeira regra que casar, de cima para baixo; o que não casar com nenhuma segue os interruptores acima.</p>
@@ -363,8 +395,9 @@ function montar() {
         <div class="aj-checks">
           <label class="aj-check"><input type="checkbox" name="canal" value="push"> App do painel (push)</label>
           <label class="aj-check"><input type="checkbox" name="canal" value="telegram"> Telegram</label>
+          <label class="aj-check"><input type="checkbox" name="canal" value="email"> E-mail</label>
         </div>
-        <p id="ajRegraCanaisDica" class="aj-ajuda" hidden>O bot do Telegram ainda não está configurado (Avisos → Telegram); até lá esta regra avisa pelo app.</p>
+        <p id="ajRegraCanaisDica" class="aj-ajuda" hidden></p>
       </div>
       <div class="aj-botoes">
         <button type="submit" class="btn btn-lamp">Salvar</button>
@@ -429,6 +462,7 @@ function render() {
   renderAvisos();
   renderRegras();
   renderTelegram();
+  renderEmail();
   renderIa();
   renderGravacao();
   renderDeteccao();
@@ -579,7 +613,7 @@ function renderRegras() {
       <button type="button" class="aj-pessoa" data-aj-regra="${h(r.id)}">
         <span class="aj-ponto ${r.ligada ? 'ok' : 'apagado'}"></span>
         <span class="aj-pessoa-nome">${i + 1}. ${h(r.nome)}</span>
-        <span class="aj-mudo">${h(resumoRegra(r))} → ${REGRA_DESTINO[r.destino] || h(r.destino)}${r.destino === 'aviso' && (r.canais || []).includes('telegram') ? ((r.canais || []).includes('push') ? ' + Telegram' : ' (só Telegram)') : ''}</span>
+        <span class="aj-mudo">${h(resumoRegra(r))} → ${REGRA_DESTINO[r.destino] || h(r.destino)}${resumoCanais(r)}</span>
       </button>
       <button type="button" class="btn btn-quiet" data-aj-regra-sobe="${h(r.id)}" title="Subir (vale a primeira que casar)" aria-label="Subir a regra ${h(r.nome)}" ${i ? '' : 'disabled'}>↑</button>
     </div>`).join('')
@@ -608,14 +642,26 @@ function abrirRegra(r) {
   mostrarCanaisDaRegra();
   abreModal('#ajRegraModal');
 }
+// "+ Telegram", "(só e-mail)"... O push sozinho e o padrao e nao aparece.
+function resumoCanais(r) {
+  const c = r.destino === 'aviso' ? (r.canais || []) : [];
+  const outros = [c.includes('telegram') && 'Telegram', c.includes('email') && 'e-mail'].filter(Boolean);
+  if (!outros.length) return '';
+  return c.includes('push') ? ' + ' + outros.join(' + ') : ` (só ${outros.join(' e ')})`;
+}
 // Os canais so fazem sentido quando o destino e "aviso".
 function mostrarCanaisDaRegra() {
   const f = $('#ajRegraForm');
   $('#ajRegraCanaisBloco').hidden = f.destino.value !== 'aviso';
-  const tg = $('#ajRegraCanaisBloco input[value=telegram]').checked;
-  const pronto = !!(st.config.telegram && st.config.telegram.temToken && st.config.telegram.chatId);
-  $('#ajRegraCanaisDica').hidden = !tg || pronto;
+  const marcado = (c) => $(`#ajRegraCanaisBloco input[value=${c}]`).checked;
+  const faltam = [];
+  if (marcado('telegram') && !(st.config.telegram && st.config.telegram.temToken && st.config.telegram.chatId)) faltam.push('o bot do Telegram');
+  if (marcado('email') && !emailPronto()) faltam.push('a conta de e-mail');
+  const dica = $('#ajRegraCanaisDica');
+  dica.textContent = faltam.length ? `Ainda falta configurar ${faltam.join(' e ')} (aqui em Avisos). Se nenhum canal marcado funcionar, a regra avisa pelo app.` : '';
+  dica.hidden = !faltam.length;
 }
+const emailPronto = () => { const e = st.config.email || {}; return !!(e.host && e.usuario && e.temSenha && (e.para || []).length); };
 async function salvarRegra(e) {
   e.preventDefault();
   const f = e.target;
@@ -667,6 +713,36 @@ function renderTelegram() {
   f.chatId.innerHTML = '<option value="">(nenhuma)</option>' + opcoes.map(c =>
     `<option value="${h(c.id)}">${h(c.nome)}${c.tipo ? ` (${h(c.tipo)})` : ''}</option>`).join('');
   f.chatId.value = t.chatId || '';
+}
+
+// ---- E-mail -------------------------------------------------------------------
+// Mesmos valores de PROVEDORES em web/lib/email.js.
+const PROVEDORES = { gmail: { host: 'smtp.gmail.com', porta: 465, seguranca: 'ssl' },
+  outlook: { host: 'smtp-mail.outlook.com', porta: 587, seguranca: 'starttls' } };
+function provedorDe(host) { return Object.keys(PROVEDORES).find(k => PROVEDORES[k].host === host) || (host ? 'outro' : 'gmail'); }
+function aplicarProvedor(f) {
+  const p = PROVEDORES[f.provedor.value];
+  if (p) { f.host.value = p.host; f.porta.value = p.porta; f.seguranca.value = p.seguranca; }
+  for (const k of ['host', 'porta', 'seguranca']) f[k].disabled = !!p;
+}
+function renderEmail() {
+  const f = $('#ajEmail');
+  const e = st.config.email || {};
+  const s = st.email || {};
+  const salvo = !!(e.host && e.usuario && e.temSenha);
+  $('#ajEmStatus').textContent = !salvo ? 'Nenhuma conta configurada.'
+    : `Avisos saem de ${e.de || e.usuario} para ${(e.para || []).join(', ')}` + (s.ultimoEnvio ? ` · último aviso ${ha(s.ultimoEnvio)}` : '')
+      + (s.barrados ? ` · ${s.barrados} ficaram de fora pelo limite por hora` : '') + (s.erro ? ` · último erro: ${s.erro}` : '');
+  $('#ajEmRemover').hidden = !salvo;
+  $('#ajEmTestar').disabled = !emailPronto();
+  if (editando(f)) return;
+  f.provedor.value = provedorDe(e.host);
+  f.host.value = e.host || ''; f.porta.value = e.porta || ''; f.seguranca.value = e.seguranca || 'ssl';
+  aplicarProvedor(f);
+  f.usuario.value = e.usuario || '';
+  f.senha.value = '';
+  f.senha.placeholder = e.temSenha ? '•••••••• (salva; digite outra para trocar)' : 'senha de app';
+  f.para.value = (e.para || []).join(', ');
 }
 
 // ---- IA -----------------------------------------------------------------------
@@ -923,6 +999,24 @@ function ligar() {
   });
   $('#ajTgTestar').addEventListener('click', async () => {
     try { await ctx.api('telegram/testar', { method: 'POST' }); ctx.toast('Teste enviado pelo Telegram'); }
+    catch (ex) { ctx.toast(ex.message); }
+  });
+
+  // E-mail
+  $('#ajEmail').provedor.addEventListener('change', (e) => aplicarProvedor(e.target.form));
+  $('#ajEmail').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const p = PROVEDORES[f.provedor.value] || { host: f.host.value, porta: +f.porta.value, seguranca: f.seguranca.value };
+    await salvar({ email: Object.assign({}, p, { usuario: f.usuario.value, senha: f.senha.value,
+      de: f.usuario.value.includes('@') ? f.usuario.value : '', para: f.para.value }) }, 'E-mail salvo');
+    f.senha.value = '';
+  });
+  $('#ajEmRemover').addEventListener('click', () => {
+    if (confirm('Remover a conta de e-mail deste gravador?')) salvar({ email: { remover: true } }, 'Conta removida');
+  });
+  $('#ajEmTestar').addEventListener('click', async () => {
+    try { await ctx.api('email/testar', { method: 'POST' }); ctx.toast('Teste enviado por e-mail'); }
     catch (ex) { ctx.toast(ex.message); }
   });
 

@@ -32,6 +32,7 @@ const discover = require('./lib/discover');
 const Hub = require('./lib/hub');
 const regrasLib = require('./lib/regras');
 const Telegram = require('./lib/telegram');
+const Email = require('./lib/email');
 const wsLib = require('./lib/ws');
 
 // A interface e a mesma do painel publicado (pasta painel/, ao lado desta): em
@@ -72,6 +73,7 @@ const push = new Push(getConfig, saveParcial, log);
 const saude = new Saude(getConfig, log, { events, recorder, presence });
 const ia = new Ia(getConfig, log);
 const telegram = new Telegram(getConfig, log);
+const email = new Email(getConfig, log);
 const hub = new Hub(getConfig, saveParcial, log);
 
 // antes de gravar: camera em privacidade nao pode gravar nem os segundos ate a
@@ -125,13 +127,14 @@ events.on('event', async (ev) => {
     // (servidor acabou de subir, ninguem cadastrado), avisa.
     if (camEv && camEv.notifyWhen === 'empty' && ev.type === 'person' && vazia === false) return;
   }
-  // Sem regra o aviso sai so pelo push, como sempre; o Telegram so entra
-  // quando uma regra marca o canal (e o bot esta configurado).
-  // Regra que pede Telegram com o bot ainda por configurar cai no push: um
-  // "aviso" nao pode sumir calado por causa de um canal desligado.
+  // Sem regra o aviso sai so pelo push, como sempre; Telegram e e-mail so
+  // entram quando uma regra marca o canal (e ele esta configurado).
+  // Regra que pede um canal ainda por configurar cai no push quando nenhum dos
+  // canais dela funciona: um "aviso" nao pode sumir calado.
   const vaiTelegram = canais.includes('telegram') && telegram.ligado();
-  const vaiPush = canais.includes('push') || (canais.includes('telegram') && !vaiTelegram);
-  if (!vaiPush && !vaiTelegram) return;
+  const vaiEmail = canais.includes('email') && email.ligado();
+  const vaiPush = canais.includes('push') || (canais.length > 0 && !vaiTelegram && !vaiEmail);
+  if (!vaiPush && !vaiTelegram && !vaiEmail) return;
   const emCasa = presence.state().quantos;
   const titulo = ['person', 'vehicle', 'animal'].includes(ev.type)
     ? (ev.zone || nomeCamera(ev.camId) || 'Movimento') + (vazia ? ' · casa vazia' : '')
@@ -142,7 +145,7 @@ events.on('event', async (ev) => {
   // IA: so para alerta de pessoa que VAI tocar um celular (nao gasta com o que
   // fica so no feed). O aviso espera no maximo 6 s; se a descricao chegar
   // depois, ela ainda fica gravada no alerta (aparece no painel).
-  if (ev.type === 'person' && ev.snap && ia.ligada() && ((vaiPush && push.assinaturas.length) || vaiTelegram)) {
+  if (ev.type === 'person' && ev.snap && ia.ligada() && ((vaiPush && push.assinaturas.length) || vaiTelegram || vaiEmail)) {
     const fp = events.snapPath(ev.snap);
     const pedido = (fp ? ia.descreverArquivo(fp) : Promise.resolve(null)).then((descricao) => {
       if (descricao) events.anotar(ev, { descricao });
@@ -161,6 +164,7 @@ events.on('event', async (ev) => {
   // No Telegram a foto vai anexada (o arquivo, nao um link): quem esta no grupo
   // nao tem sessao no painel para abrir uma URL de dentro de casa.
   if (vaiTelegram) telegram.enviar({ titulo, corpo, foto: ev.snap ? events.snapPath(ev.snap) : null });
+  if (vaiEmail) email.enviar({ titulo, corpo, foto: ev.snap ? events.snapPath(ev.snap) : null });
 });
 
 // A cada varredura de presenca: aprende o MAC das cameras que ainda nao tem e
@@ -333,7 +337,7 @@ function pode(s, parts, method) {
   if (!s) return false;
   if (s.papel === 'dono') return true;
   const r = parts[1], cam = parts[3];
-  const configuracao = r === 'settings' || r === 'sync' || r === 'cleanup' || r === 'people' || r === 'ia' || r === 'telegram' ||
+  const configuracao = r === 'settings' || r === 'sync' || r === 'cleanup' || r === 'people' || r === 'ia' || r === 'telegram' || r === 'email' ||
     r === 'discover' || r === 'detect' || (r === 'hub' && parts[2] === 'vincular') ||
     (r === 'presence' && parts[2] === 'scan') || (r === 'push' && parts[2] === 'test') ||
     (r === 'cameras' && method !== 'GET' && (!parts[2] || !cam || cam === 'zones' || cam === 'reboot'));
@@ -555,6 +559,7 @@ async function handleApi(req, res, parts, query) {
       saude: soAoVivo ? null : saude.status(),
       ia: soVer ? undefined : ia.status(),
       telegram: soVer ? undefined : telegram.status(),
+      email: soVer ? undefined : email.status(),
       events: soAoVivo ? [] : events.list({ limit: 20, quem: sessao.email }),
       eventsUnseen: soAoVivo ? 0 : events.unseen(sessao.email),
       // "32 filtrados hoje": e o que faz alguem abrir a auditoria
@@ -608,6 +613,20 @@ async function handleApi(req, res, parts, query) {
       const token = b.telegram.removerToken ? '' : (novo || atual.token || '');
       const chatId = b.telegram.chatId != null ? String(b.telegram.chatId) : (novo && novo !== atual.token ? '' : atual.chatId || '');
       cfg.telegram = Telegram.normalizar({ token, chatId });
+    }
+    if (b.email != null && typeof b.email === 'object') {
+      const atual = cfg.email || {};
+      if (b.email.remover) cfg.email = null;
+      else {
+        const novo = Email.normalizar(Object.assign({}, atual, b.email, {
+          // senha vazia no formulario = manter a que ja esta
+          senha: typeof b.email.senha === 'string' && b.email.senha ? b.email.senha : atual.senha || ''
+        }));
+        if (!novo.host) return json(res, 400, { error: 'informe o servidor SMTP (ex.: smtp.gmail.com)' });
+        if (!novo.usuario) return json(res, 400, { error: 'informe o usuário da conta de e-mail' });
+        if (!novo.para.length) return json(res, 400, { error: 'informe pelo menos um endereço para receber os avisos' });
+        cfg.email = novo;
+      }
     }
     cfg = configLib.save(cfg);
     recorder.sync();
@@ -887,6 +906,13 @@ async function handleApi(req, res, parts, query) {
     if (!telegram.ligado()) return json(res, 400, { error: 'salve o token e escolha a conversa antes de testar' });
     const r = await telegram.enviar({ titulo: 'NVR de casa', corpo: 'Se você leu isto, os avisos pelo Telegram estão funcionando.' });
     return r.enviado ? json(res, 200, { ok: true }) : json(res, 502, { error: r.erro || 'o Telegram não aceitou a mensagem' });
+  }
+
+  // ---- e-mail: mandar um teste ------------------------------------------------
+  if (parts[1] === 'email' && parts[2] === 'testar' && method === 'POST') {
+    if (!email.ligado()) return json(res, 400, { error: 'salve a conta de e-mail antes de testar' });
+    const r = await email.enviar({ titulo: 'NVR de casa: teste', corpo: 'Se você leu isto, os avisos por e-mail estão funcionando.' }, { ignorarTeto: true });
+    return r.enviado ? json(res, 200, { ok: true }) : json(res, 502, { error: r.erro || 'o servidor de e-mail não aceitou a mensagem' });
   }
 
   // ---- avisos no celular ----------------------------------------------------

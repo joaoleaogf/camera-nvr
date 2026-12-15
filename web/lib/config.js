@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const regras = require('./regras');
 const telegram = require('./telegram');
+const email = require('./email');
 
 const CONFIG_PATH = (() => {
   if (process.env.NVR_CONFIG) return process.env.NVR_CONFIG;
@@ -63,6 +64,7 @@ const DEFAULTS = {
   ia: { ligado: false, chave: '' },  // descricao do alerta por IA (so a foto sai de casa);
                                      // a chave diz o provedor: AIza... Google, sk-ant-... Anthropic
   telegram: { token: '', chatId: '' },  // bot que avisa por Telegram (so por regra; ver lib/telegram.js)
+  email: null,             // conta SMTP que avisa por e-mail (so por regra; ver lib/email.js)
 
   cameras: []            // { id, name, ip, model, user, pass, recordStream, liveStream,
                          //   invertPan, invertTilt, detect, detectStream, zones }
@@ -83,6 +85,7 @@ function load() {
   cfg.detectClasses = normalizeClasses(raw.detectClasses);
   cfg.regras = regras.normalizar(raw.regras);
   cfg.telegram = telegram.normalizar(raw.telegram);
+  cfg.email = email.normalizar(raw.email);
   return cfg;
 }
 
@@ -94,6 +97,7 @@ function save(cfg) {
   clean.detectClasses = normalizeClasses(cfg.detectClasses);
   clean.regras = regras.normalizar(cfg.regras);
   clean.telegram = telegram.normalizar(cfg.telegram);
+  clean.email = email.normalizar(cfg.email);
   const tmp = CONFIG_PATH + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(clean, null, 2));
   fs.renameSync(tmp, CONFIG_PATH);
@@ -291,6 +295,9 @@ function sanitize(cfg, completo = true) {
   out.ia = { ligado: !!(cfg.ia && cfg.ia.ligado), temChave: !!(cfg.ia && cfg.ia.chave) };
   // o token do bot tambem fica: o painel so mostra se existe e qual a conversa
   out.telegram = { temToken: !!(cfg.telegram && cfg.telegram.token), chatId: (cfg.telegram && cfg.telegram.chatId) || '' };
+  // da conta de e-mail vai tudo menos a senha
+  { const e = email.normalizar(cfg.email);
+    out.email = { host: e.host, porta: e.porta, seguranca: e.seguranca, usuario: e.usuario, de: e.de, para: e.para, temSenha: !!e.senha }; }
   // a chave privada do push nao tem o que fazer no navegador; a publica sim
   out.vapid = cfg.vapid && cfg.vapid.publicKey ? { publicKey: cfg.vapid.publicKey } : null;
   return out;
