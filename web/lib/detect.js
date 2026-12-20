@@ -382,6 +382,13 @@ class Detector {
       // desenhada, vale o quadro inteiro menos ela.
       const naZona = (lista) => (alertam.length ? lista.filter(p => p.zone) : lista.filter(p => !p.naRua));
       const gente = naZona(pessoas);
+      // Rosto (lib/rostos.js): com alguem no quintal e um evento de pessoa
+      // aberto, pede um quadro HD e tenta reconhecer. Os quadros extras do modo
+      // seguir tambem servem: quem entra pelo portao vem de frente para a camera.
+      const hd = () => frame(streamName(cam.id, 0));
+      if (st && gente.length && st.evPessoa && Date.now() - st.evPessoa.t < 45000 && this.rostos) {
+        this.rostos.observar(cam, gente, st.evPessoa.ev, hd);
+      }
       // quadro extra do modo seguir: ja serviu ao rastreador
       if (opcoes.registrar === false) return { pessoas, ignorado: true, soRastreio: true };
 
@@ -389,6 +396,8 @@ class Detector {
       if (gente.length) {
         const r = await this._registrar(cam, jpeg, 'person', gente, motivo);
         Object.assign(resultado, { ignorado: false, ev: r.ev, novo: r.novo });
+        if (st) st.evPessoa = { ev: r.ev, t: Date.now() };
+        if (this.rostos) this.rostos.observar(cam, gente, r.ev, hd);
       }
       // Veiculo e animal so sao noticia quando CHEGAM (ver lib/parados.js). Sem
       // o estado da camera (analise pedida a mao numa camera desligada) nao ha

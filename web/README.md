@@ -359,7 +359,8 @@ resolução do stream.
 Vem do **celular no Wi-Fi**, não da câmera. Numa sub-stream 800×448 um rosto a 5 m
 tem uns 20 px, e mesmo no HD o rosto só aparece de quem chega perto e de frente. Já o
 celular carrega um identificador estável o dia todo, funciona no escuro, atravessa parede
-e não grava imagem de ninguém.
+e não grava imagem de ninguém. O rosto (ver "Rostos" acima) só dá nome ao alerta; quem
+decide "casa vazia" continua sendo o Wi-Fi.
 
 O servidor manda um pacote UDP para cada IP da faixa (o Windows precisa resolver o
 MAC para enviar, e isso enche a tabela ARP) e lê `arp -a` **uma vez**. São 254
@@ -442,6 +443,42 @@ câmera, só enquanto há gente do lado de fora.
 Testes: `node testes/testar-invasao.js` (trajetórias sintéticas) e, sobre gravação de
 verdade, `node testes/replay-invasao.js --cam cam1_239 [--zonas z.json] [--fotos pasta] arquivo.mkv`.
 
+### Rostos: quem frequenta a casa (`lib/rostos.js`)
+
+A sub-stream põe um rosto a 4 m em ~20 px, sem com o que trabalhar; o HD das Xiongmai
+(2304×1296) põe ~100 px. Então o detector continua na sub-stream e, quando há alguém **no
+Quintal** e perto (caixa com ≥ 22% da altura do quadro), pede um quadro HD ao go2rtc e recorta a
+cabeça de cada pessoa:
+
+| passo | modelo | |
+|---|---|---|
+| achar o rosto e 5 pontos | YuNet (OpenCV Zoo, `face_detection_yunet_2023mar.onnx`, 230 KB) | só rosto ≥ 40 px |
+| alinhar | semelhança pelos 5 pontos para o gabarito 112×112 do ArcFace | |
+| vetor de 128 | SFace (OpenCV Zoo, `face_recognition_sface_2021dec.onnx`, 37 MB) | cosseno |
+
+Os dois modelos ficam em `C:\CameraGravacoes\bin` (licença Apache 2.0). Cosseno ≥ 0,45 dá
+nome; ≥ 0,38 junta num grupo sem nome. Errar o nome de alguém é pior que deixar sem nome, por
+isso o limiar de nome é mais alto. No máximo um quadro HD por câmera a cada 1,2 s e 6 por
+evento.
+
+Em **Ajustes → Rostos**: os conhecidos (fotos, visitas, "avisar quando for ele(a)") e os
+**frequentes sem nome** (voltaram em outra visita ou outro dia), com "Dar nome", "é alguém já
+cadastrado" ou "Esquecer". Se um grupo costuma aparecer perto da chegada de um morador pelo
+Wi-Fi (10 min, em metade das visitas), o painel sugere "parece ser o Xyong". Também dá para
+**cadastrar por foto** (o navegador converte para JPEG; vale o maior rosto da foto).
+
+O aviso do celular espera até 2,5 s pelo reconhecimento e sai como "Maria · Portão 1". Um
+conhecido marcado como "não avisar" cala o aviso de pessoa, mas só quando todas as pessoas do
+quadro foram reconhecidas, nunca o de pular a grade e nunca o que uma regra mandou avisar.
+
+Tudo fica no PC, em `<pasta destino>\rostos` (`base.json` com os vetores e `fotos\`). A IA da
+nuvem continua proibida de identificar pessoas. Grupo sem nome que só apareceu uma vez some
+em 7 dias; o que voltou, em 45 dias sem aparecer. Só o dono vê e mexe (`/api/rostos`).
+Reconhece só nas câmeras com zona Quintal (a cozinha fica de fora), ou nas listadas em
+`rostos.cameras` no `nvr.config.json`.
+
+Teste: `node testes/testar-rostos.js`.
+
 ### O que isto não faz
 
 - **Não conta quem entrou e saiu** pelo portão. O rastreador segue a pessoa só enquanto há
@@ -496,6 +533,10 @@ o vídeo já ter ido. As fotos ficam em `events\snaps\` com teto de 512 MB.
 - `POST /api/detect/test/:id` — analisa a câmera agora e devolve as pessoas com as caixas
 - `GET /api/discover` — câmeras encontradas na rede (~3,5 s), já casadas com as cadastradas
 - `POST /api/discover/test` `{ip, model, user, pass}` — testa a senha; devolve `{ok, erro, foto}` (foto em base64)
+- `GET /api/rostos` — conhecidos e frequentes · `POST /api/rostos/grupos/:id/nomear` `{nome | pessoaId}` ·
+  `DELETE /api/rostos/grupos/:id` · `POST /api/rostos/pessoas` `{nome, foto}` (JPEG em base64) ·
+  `POST /api/rostos/pessoas/:id` `{nome, avisar}` · `POST /api/rostos/pessoas/:id/foto` · `DELETE /api/rostos/pessoas/:id` ·
+  `GET /api/rostos/foto/:arquivo` · `POST /api/rostos/config` `{ligado}`
 - `GET /api/presence` · `POST /api/presence/scan` — quem está em casa
 - `POST /api/people` `{name, macs}` · `DELETE /api/people/:id`
 - `GET /api/push/key` · `POST /api/push/subscribe` · `/unsubscribe` · `/test`

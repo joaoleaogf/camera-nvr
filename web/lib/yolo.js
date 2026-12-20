@@ -257,3 +257,4 @@ class Yolo {
 
 module.exports = Yolo;
 module.exports.GRUPOS = GRUPOS;
+module.exports.tamanhoJpeg = tamanhoJpeg;

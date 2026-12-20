@@ -33,6 +33,7 @@ const Hub = require('./lib/hub');
 const regrasLib = require('./lib/regras');
 const Telegram = require('./lib/telegram');
 const Email = require('./lib/email');
+const Rostos = require('./lib/rostos');
 const wsLib = require('./lib/ws');
 
 // A interface e a mesma do painel publicado (pasta painel/, ao lado desta): em
@@ -75,6 +76,32 @@ const ia = new Ia(getConfig, log);
 const telegram = new Telegram(getConfig, log);
 const email = new Email(getConfig, log);
 const hub = new Hub(getConfig, saveParcial, log);
+const rostos = new Rostos(getConfig, log);
+detector.rostos = rostos;
+rostos.carregar();
+// Rosto reconhecido vai para o proprio evento: o feed mostra "Maria" no cartao
+// e a auditoria guarda com que semelhanca.
+rostos.aoReconhecer = (ev, quem) => events.anotar(ev, { quem });
+// Grupo sem nome que costuma aparecer perto (10 min) da chegada de um morador
+// pelo Wi-Fi: o painel sugere "parece ser o Xyong". Olha as chegadas que estao
+// em memoria (os ultimos dias), o que basta para quem mora aqui.
+function sugestoesWifi() {
+  const chegadas = events.recent.filter(e => e.type === 'arrival' && Array.isArray(e.who));
+  const out = {};
+  for (const g of rostos.base.grupos) {
+    const vis = g.visitasT || [];
+    if (vis.length < 2) continue;
+    let melhor = null;
+    for (const p of cfg.people || []) {
+      const casou = vis.filter(t => chegadas.some(c => c.who.includes(p.id) && Math.abs(c.t - t) <= 10 * 60e3)).length;
+      if (casou >= 2 && casou / vis.length >= 0.5 && (!melhor || casou > melhor.casou)) {
+        melhor = { morador: p.id, nome: p.name, casou, de: vis.length };
+      }
+    }
+    if (melhor) out[g.id] = melhor;
+  }
+  return out;
+}
 
 // antes de gravar: camera em privacidade nao pode gravar nem os segundos ate a
 // primeira varredura da rede (emPrivacidade e declarada mais abaixo)
@@ -154,6 +181,24 @@ events.on('event', async (ev) => {
       disco: 'Disco quase cheio', resumo: 'Resumo do dia', portao: 'Portão aberto' })[ev.type] || 'Casa';
   let corpo = ev.type === 'arrival' || ev.type === 'departure'
     ? `${ev.text} · ${emCasa} em casa` : ev.text;
+  // Rosto: espera um pouco (o reconhecimento roda logo depois do quadro que
+  // abriu o evento) para o aviso sair com o nome. Conhecido marcado como "nao
+  // avisar" (a diarista, alguem da casa) cala o aviso de pessoa -- mas so se
+  // TODA pessoa do quadro foi reconhecida, e nunca o de pular a grade, nem o
+  // que uma regra mandou avisar.
+  if ((ev.type === 'person' || ev.type === 'invasao') && camEv && rostos.ligado() && rostos.naCamera(camEv)) {
+    const quem = await rostos.aguardar(ev.id, 2500);
+    const nomes = [...new Set(quem.filter(q => q.nome).map(q => q.nome))];
+    if (nomes.length) {
+      titulo = `${nomes.join(', ')} · ${titulo}`;
+      const pessoas = rostos.base.pessoas;
+      const calados = quem.every(q => q.pessoa && (pessoas.find(p => p.id === q.pessoa) || {}).avisar === false);
+      if (ev.type === 'person' && !destino && calados && quem.length >= (ev.count || 1)) {
+        log('rostos', `${nomes.join(', ')} reconhecido(s) em ${ev.camId}: aviso calado (marcado como não avisar)`);
+        return;
+      }
+    } else if (quem.some(q => q.grupo)) corpo = `${corpo} · rosto desconhecido`;
+  }
   // IA: so para alerta de pessoa que VAI tocar um celular (nao gasta com o que
   // fica so no feed). O aviso espera no maximo 6 s; se a descricao chegar
   // depois, ela ainda fica gravada no alerta (aparece no painel).
@@ -315,7 +360,8 @@ function mediaTokenValid(token) {
 function isMediaRoute(parts) {
   return (parts[1] === 'recordings' && parts[2] && (parts[3] === 'play' || parts[3] === 'download' || parts[3] === 'thumb')) ||
     (parts[1] === 'cameras' && parts[2] && (parts[3] === 'snapshot' || parts[3] === 'hls')) ||
-    (parts[1] === 'events' && parts[2] && (parts[3] === 'snap' || parts[3] === 'clip'));
+    (parts[1] === 'events' && parts[2] && (parts[3] === 'snap' || parts[3] === 'clip')) ||
+    (parts[1] === 'rostos' && parts[2] === 'foto' && parts[3]);
 }
 
 // CORS: o painel na Vercel (outra origem do mesmo site) chama esta API com cookie.
@@ -352,6 +398,7 @@ function pode(s, parts, method) {
   const configuracao = r === 'settings' || r === 'sync' || r === 'cleanup' || r === 'people' || r === 'ia' || r === 'telegram' || r === 'email' ||
     r === 'discover' || r === 'detect' || (r === 'hub' && parts[2] === 'vincular') ||
     (r === 'presence' && parts[2] === 'scan') || (r === 'push' && parts[2] === 'test') ||
+    r === 'rostos' ||   // rosto e dado biometrico: so o dono ve e mexe
     (r === 'cameras' && method !== 'GET' && (!parts[2] || !cam || cam === 'zones' || cam === 'reboot'));
   if (configuracao) return false;
   if (s.papel === 'morador') return true;
@@ -406,10 +453,10 @@ function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': b.length });
   res.end(b);
 }
-function readBody(req) {
+function readBody(req, max = 1e6) {
   return new Promise((resolve) => {
     let d = ''; let tooBig = false;
-    req.on('data', c => { d += c; if (d.length > 1e6) { tooBig = true; req.destroy(); } });
+    req.on('data', c => { d += c; if (d.length > max) { tooBig = true; req.destroy(); } });
     req.on('end', () => { if (tooBig) return resolve({}); try { resolve(d ? JSON.parse(d) : {}); } catch (_) { resolve({}); } });
   });
 }
@@ -895,6 +942,44 @@ async function handleApi(req, res, parts, query) {
     cfg = configLib.save(cfg);
     sincronizarPrivacidade();
     return json(res, 200, { ok: true, presence: presence.state() });
+  }
+
+  // ---- rostos: quem frequenta a casa (lib/rostos.js) -------------------------
+  if (parts[1] === 'rostos') {
+    try {
+      if (!parts[2] && method === 'GET') return json(res, 200, Object.assign(rostos.resumo(sugestoesWifi()), { ligado: rostos.ligado() }));
+      if (parts[2] === 'foto' && parts[3] && method === 'GET') {
+        const fp = rostos.fotoPath(parts[3]);
+        if (!fp) { res.writeHead(404); return res.end('nope'); }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+        return fs.createReadStream(fp).pipe(res);
+      }
+      if (parts[2] === 'config' && method === 'POST') {
+        const b = await readBody(req);
+        cfg.rostos = Object.assign({}, cfg.rostos, { ligado: !!b.ligado });
+        cfg = configLib.save(cfg);
+        return json(res, 200, { ok: true, ligado: rostos.ligado() });
+      }
+      if (parts[2] === 'grupos' && parts[3] && parts[4] === 'nomear' && method === 'POST') {
+        const b = await readBody(req);
+        const p = rostos.nomear(parts[3], { nome: b.nome, pessoaId: b.pessoaId, morador: b.morador });
+        return json(res, 200, { ok: true, pessoa: p.id });
+      }
+      if (parts[2] === 'grupos' && parts[3] && method === 'DELETE') { rostos.esquecerGrupo(parts[3]); return json(res, 200, { ok: true }); }
+      // cadastro por foto: { nome | pessoaId, foto: base64 do JPEG }
+      if (parts[2] === 'pessoas' && (!parts[3] || parts[4] === 'foto') && method === 'POST') {
+        const b = await readBody(req, 12e6);
+        const foto = Buffer.from(String(b.foto || '').replace(/^data:[^,]*,/, ''), 'base64');
+        if (foto.length < 200 || foto[0] !== 0xff || foto[1] !== 0xd8) return json(res, 400, { error: 'mande uma foto JPEG' });
+        return json(res, 200, Object.assign({ ok: true }, await rostos.cadastrarFoto(foto, { nome: b.nome, pessoaId: parts[3] || b.pessoaId })));
+      }
+      if (parts[2] === 'pessoas' && parts[3] && !parts[4] && method === 'POST') {
+        const b = await readBody(req);
+        rostos.ajustarPessoa(parts[3], b);
+        return json(res, 200, { ok: true });
+      }
+      if (parts[2] === 'pessoas' && parts[3] && method === 'DELETE') { rostos.esquecerPessoa(parts[3]); return json(res, 200, { ok: true }); }
+    } catch (e) { return json(res, e.status || 500, { error: e.message }); }
   }
 
   // ---- IA: testar a chave com a foto do ultimo alerta de pessoa ---------------
