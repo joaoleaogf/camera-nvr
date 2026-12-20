@@ -44,7 +44,7 @@ class LiveManager {
     const cfg = this.getConfig();
     const dir = path.join(this.root, `${camId}-${want}-${++this._seq}`);
     fs.mkdirSync(dir, { recursive: true });
-    const url = rtspUrl(cam, want);
+    const url = (this.fonte && this.fonte(cam, want)) || rtspUrl(cam, want);
     const args = [
       ...rtspInputArgs(cam),
       '-fflags', 'nobuffer', '-flags', 'low_delay',

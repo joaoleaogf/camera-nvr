@@ -11,11 +11,51 @@ const path = require('path');
 const { rtspUrl, CONFIG_PATH } = require('./config');
 
 const API_PORT = 1984;
+const RTSP_PORT = 8554;
 const YAML_PATH = path.join(path.dirname(CONFIG_PATH), 'go2rtc.yaml');
 const q = s => JSON.stringify(String(s)); // string JSON e um escalar YAML valido
 
+// Vigia: stream que alguem precisa (o gravador) sem receber bytes da camera por
+// PARADO_MS, com a camera respondendo na rede, e o go2rtc pendurado nela.
+const VIGIA_MS = 15000;
+const PARADO_MS = 30000;
+const CARENCIA_MS = 60000;            // depois de subir, da tempo de conectar
+const REINICIO_MIN_MS = 5 * 60000;    // nunca reinicia mais que 1x a cada 5 min
+
 // <id> = HD (principal), <id>_sd = SD (sub)
 function streamName(camId, stream) { return stream === 1 ? `${camId}_sd` : camId; }
+
+// O go2rtc e a UNICA conexao com as cameras que ele so repassa (sem converter):
+// gravador, detector e HLS leem dele em 127.0.0.1. As Xiongmai aguentam poucas
+// sessoes RTSP; com cada modulo abrindo a sua, as tentativas que desistiam
+// ficavam penduradas na camera e o ao vivo travava em "Conectando...".
+// Yoosee fica de fora: o go2rtc so a le recodificando (ver sources()).
+function repassa(cam) { return cam.model !== 'yoosee'; }
+function localUrl(cam, stream) { return `rtsp://127.0.0.1:${RTSP_PORT}/${streamName(cam.id, Number(stream))}`; }
+
+function apiJson(pathAndQuery, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port: API_PORT, path: pathAndQuery, timeout: timeoutMs }, (r) => {
+      const partes = [];
+      r.on('data', d => partes.push(d));
+      r.on('end', () => { try { resolve(JSON.parse(Buffer.concat(partes))); } catch (e) { reject(e); } });
+    });
+    req.on('timeout', () => req.destroy(new Error('go2rtc nao respondeu')));
+    req.on('error', reject);
+  });
+}
+
+// A camera atende na porta RTSP? Se nao, o problema e a camera (energia, Wi-Fi),
+// e reiniciar o go2rtc so atrapalharia as outras.
+function atende(ip, port = 554, timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    const s = net.connect({ host: ip, port, timeout: timeoutMs });
+    const fim = (ok) => { s.destroy(); resolve(ok); };
+    s.once('connect', () => fim(true));
+    s.once('timeout', () => fim(false));
+    s.once('error', () => fim(false));
+  });
+}
 
 function sources(cfg, cam, stream) {
   const name = streamName(cam.id, stream);
@@ -62,17 +102,68 @@ class Go2rtc {
     this.proc = null;
     this.running = false;
     this.yaml = '';
+    // Quais streams precisam estar sempre recebendo: [[cam, stream], ...].
+    // Quem define e o servidor (o gravador); sem isso o vigia nao faz nada.
+    this.esperados = () => [];
+    this.subiuEm = 0;
+    this.reiniciouEm = 0;
+    this.vistos = new Map();   // nome do stream -> { bytes, desde }
+    this.vigia = null;
+    // trocaveis nos testes
+    this._streams = () => apiJson('/api/streams');
+    this._atende = atende;
   }
 
   start() {
     if (this.running) return;
     this.running = true;
     this._spawn();
+    this.vigia = setInterval(() => this._vigiar().catch(() => {}), VIGIA_MS);
+    if (this.vigia.unref) this.vigia.unref();
   }
 
   stop() {
     this.running = false;
+    clearInterval(this.vigia);
+    this.vigia = null;
     this._kill();
+  }
+
+  // URL de entrada para quem quer ler a camera (gravador, detector, HLS): o
+  // go2rtc local quando ele esta de pe e repassa esse modelo; senao null, e quem
+  // chamou vai direto na camera (o go2rtc caiu: gravar vale mais que a regra).
+  fonte(cam, stream) {
+    return this.proc && repassa(cam) ? localUrl(cam, stream) : null;
+  }
+
+  // Stream esperado parado com a camera atendendo = go2rtc pendurado nela.
+  // Reiniciar solta as sessoes presas; a camera libera as dela sozinha.
+  async _vigiar() {
+    const agora = Date.now();
+    if (!this.proc || agora - this.subiuEm < CARENCIA_MS) return;
+    const streams = await this._streams();
+    const parados = [];
+    const nomes = new Set();
+    for (const [cam, stream] of this.esperados()) {
+      if (!repassa(cam)) continue;
+      const nome = streamName(cam.id, Number(stream));
+      nomes.add(nome);
+      const p = ((streams[nome] || {}).producers || [])[0] || {};
+      const bytes = Number(p.bytes_recv) || 0;
+      const v = this.vistos.get(nome);
+      if (!v || v.bytes !== bytes) { this.vistos.set(nome, { bytes, desde: agora }); continue; }
+      if (agora - v.desde > PARADO_MS) parados.push({ cam, nome, seg: Math.round((agora - v.desde) / 1000) });
+    }
+    for (const k of this.vistos.keys()) if (!nomes.has(k)) this.vistos.delete(k);
+    if (!parados.length || agora - this.reiniciouEm < REINICIO_MIN_MS) return;
+    for (const p of parados) {
+      if (!(await this._atende(p.cam.ip))) continue;
+      this.log('live', `${p.nome} sem receber ha ${p.seg}s com a camera atendendo; reiniciando go2rtc`);
+      this.reiniciouEm = Date.now();
+      this.vistos.clear();
+      this.restart();
+      return;
+    }
   }
 
   // Regrava o yaml e reinicia so se mudou (camera adicionada/editada/removida).
@@ -92,7 +183,10 @@ class Go2rtc {
     setTimeout(() => { if (this.running && !this.proc) this._spawn(); }, 1000).unref?.();
   }
 
-  status() { return { running: !!this.proc, pid: this.proc ? this.proc.pid : null }; }
+  status() {
+    return { running: !!this.proc, pid: this.proc ? this.proc.pid : null,
+      vigiaReiniciouEm: this.reiniciouEm || null };
+  }
 
   _kill() {
     const p = this.proc;
@@ -106,6 +200,7 @@ class Go2rtc {
     fs.writeFileSync(YAML_PATH, this.yaml);
     const proc = spawn(cfg.go2rtc, ['-config', YAML_PATH], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
+    this.subiuEm = Date.now();
     // sem pid = o spawn falhou (caminho errado do binario); o handler de 'error'
     // explica o porque logo em seguida
     this.log('live', proc.pid ? `go2rtc iniciado pid=${proc.pid}` : 'go2rtc nao subiu');
@@ -188,4 +283,4 @@ function proxyUpgrade(req, socket, head, pathAndQuery) {
   socket.on('close', () => up.destroy());
 }
 
-module.exports = { Go2rtc, buildYaml, streamName, frame, proxyHttp, proxyUpgrade, YAML_PATH };
+module.exports = { Go2rtc, buildYaml, streamName, localUrl, repassa, frame, proxyHttp, proxyUpgrade, YAML_PATH };

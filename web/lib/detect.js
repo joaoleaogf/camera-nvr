@@ -218,7 +218,7 @@ class Detector {
     const stream = cam.detectStream != null ? Number(cam.detectStream) : 1;
     const args = [
       '-hide_banner', '-loglevel', 'error', '-nostdin',
-      ...rtspInputArgs(cam), '-i', rtspUrl(cam, stream),
+      ...rtspInputArgs(cam), '-i', (this.fonte && this.fonte(cam, stream)) || rtspUrl(cam, stream),
       '-an', '-vf', `fps=1/${seg},scale=640:-2`,
       '-q:v', '5', '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'
     ];

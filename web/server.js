@@ -80,8 +80,18 @@ const hub = new Hub(getConfig, saveParcial, log);
 // primeira varredura da rede (emPrivacidade e declarada mais abaixo)
 recorder.ativa = (cam) => !emPrivacidade(cam);
 detector.ativa = (cam) => !emPrivacidade(cam);
-if (cfg.recordOnStart) recorder.start();
+// Gravador, detector e HLS leem a camera pelo go2rtc (uma conexao so por
+// stream); o vigia dele confere os streams que o gravador precisa.
+const fonte = (cam, stream) => go2rtc.fonte(cam, stream);
+recorder.fonte = fonte;
+detector.fonte = fonte;
+live.fonte = fonte;
+go2rtc.esperados = () => recorder.running
+  ? cfg.cameras.filter(c => recorder.ativa(c)).map(c => [c, Number(c.recordStream) || 0])
+  : [];
 go2rtc.start();
+// o go2rtc leva ~1 s para abrir a porta RTSP; antes disso o gravador iria direto
+if (cfg.recordOnStart) setTimeout(() => recorder.start(), 3000).unref?.();
 tunnel.start();
 
 // O go2rtc precisa estar de pe para o detector conseguir um quadro; alem disso

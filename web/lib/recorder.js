@@ -108,7 +108,9 @@ class Recorder {
   _spawn(cfg, cam) {
     const outDir = path.join(cfg.outBase, cam.id);
     try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
-    const url = rtspUrl(cam, cam.recordStream);
+    // pelo go2rtc quando da (uma so conexao com a camera); senao direto
+    const local = this.fonte && this.fonte(cam, cam.recordStream);
+    const url = local || rtspUrl(cam, cam.recordStream);
     const template = path.join(outDir, '%Y-%m-%d_%H-%M-%S.mkv');
     const args = [
       ...rtspInputArgs(cam),
@@ -127,7 +129,7 @@ class Recorder {
     const state = { proc, since: Date.now(), restarts: prev ? prev.restarts : 0,
       lastExit: null, alive: Date.now(), gravado: -1, fails: prev ? prev.fails || 0 : 0 };
     this.procs.set(cam.id, state);
-    this.log('rec', `gravando ${cam.id} (${cam.ip}) pid=${proc.pid}`);
+    this.log('rec', `gravando ${cam.id} (${cam.ip}${local ? ' via go2rtc' : ' direto'}) pid=${proc.pid}`);
 
     // -progress escreve blocos "chave=valor"; out_time_us e quanto ja foi gravado.
     let resto = '';
