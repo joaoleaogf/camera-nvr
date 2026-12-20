@@ -167,7 +167,7 @@ class Push {
     const q = cfg.notify && cfg.notify.quiet;
     if (!q || !q.from || !q.to) return false;
     // o que e seguranca continua valendo de madrugada
-    if (['person', 'tamper', 'offline', 'online', 'portao'].includes(tipo)) return false;
+    if (['person', 'invasao', 'tamper', 'offline', 'online', 'portao'].includes(tipo)) return false;
     const agora = new Date();
     const min = agora.getHours() * 60 + agora.getMinutes();
     const [hf, mf] = String(q.from).split(':').map(Number);
@@ -181,7 +181,8 @@ class Push {
     if (tipo === 'online') tipo = 'offline';   // "voltou" segue a mesma chave de "caiu"
     if (n[tipo] === false) return false;
     if (n[tipo] === true) return !this._mudo(tipo);
-    return tipo === 'person' || tipo === 'tamper' ? !this._mudo(tipo) : false;
+    // pular a grade avisa por padrao: e o alerta que justifica o resto
+    return tipo === 'person' || tipo === 'tamper' || tipo === 'invasao' ? !this._mudo(tipo) : false;
   }
 
   // Manda para todos os aparelhos. 404/410 = aparelho que desinstalou o app:

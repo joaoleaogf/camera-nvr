@@ -357,8 +357,8 @@ resolução do stream.
 ### Quem está em casa
 
 Vem do **celular no Wi-Fi**, não da câmera. Numa sub-stream 800×448 um rosto a 5 m
-tem uns 20 px: reconhecimento facial não teria com o que trabalhar. Já o celular
-carrega um identificador estável o dia todo, funciona no escuro, atravessa parede
+tem uns 20 px, e mesmo no HD o rosto só aparece de quem chega perto e de frente. Já o
+celular carrega um identificador estável o dia todo, funciona no escuro, atravessa parede
 e não grava imagem de ninguém.
 
 O servidor manda um pacote UDP para cada IP da faixa (o Windows precisa resolver o
@@ -405,11 +405,47 @@ Em **Avisos no celular** dá para escolher o que notifica e um horário de silê
 O silêncio **não cala** pessoa detectada nem câmera cega: é de madrugada que eles
 importam.
 
+### Pulou a grade (`lib/invasao.js`)
+
+As câmeras do portão ficam do lado de dentro, olhando para a grade, então o quadro já vem
+dividido: a rua atrás da grade, a mureta e o piso do quintal. No editor de zonas, cada zona
+tem um **tipo**:
+
+| tipo | o que é | gera alerta de pessoa? |
+|---|---|---|
+| Alerta | a zona de sempre | sim |
+| Rua | do topo da mureta para cima, o lado de fora | nunca |
+| Quintal | o piso do lado de dentro | sim |
+| Passagem | o portão | nunca |
+
+Com Rua e Quintal desenhados, a câmera passa a **seguir** quem está do lado de fora: o ffmpeg
+entrega 2 quadros/s e, enquanto houver alguém na rua ou na passagem (e por 12 s depois), cada
+quadro vai ao YOLO só para o rastreador. O registro de pessoa continua no ritmo de sempre. O
+rastreador liga o pé de cada pessoa entre quadros (par mais próximo, com alcance proporcional
+à altura do corpo e ao tempo) e dispara o evento `invasao` em dois casos:
+
+- **pulou**: a trilha sai da Rua e chega ao Quintal (2 quadros, para um engano do modelo não
+  bastar) sem nenhum ponto na Passagem e sem o segmento entre os dois cruzar a Passagem (a
+  2 quadros/s um passo rápido pode não cair dentro dela);
+- **escalou**: a trilha veio de fora e o pé subiu ao menos 0,45 altura de corpo em até 4 s
+  antes de cair no quintal. No Portão 1 o portão de carro ocupa meio quadro e a calçada logo
+  atrás dele cai na Passagem, então quem escala o portão nunca esteve "na rua".
+
+Trilha que começou no quintal (morador que saiu e voltou) não vira pulo. A foto do alerta é
+uma tira de 3 quadros (fora, em cima da mureta, no quintal). `invasao` avisa por padrão,
+inclusive no horário de silêncio e em câmera "só registrar", e entra nas regras da casa como
+"Pulou a grade". O card da câmera mostra `🚨 pulou a grade: de olho / seguindo alguém`.
+
+Custo: ~110 ms por quadro (YOLO + preparo), então seguir alguém custa ~22% de um núcleo por
+câmera, só enquanto há gente do lado de fora.
+
+Testes: `node testes/testar-invasao.js` (trajetórias sintéticas) e, sobre gravação de
+verdade, `node testes/replay-invasao.js --cam cam1_239 [--zonas z.json] [--fotos pasta] arquivo.mkv`.
+
 ### O que isto não faz
 
-- **Não diz quem é** pela câmera. Nome só vem da presença por Wi-Fi.
-- **Não conta quem entrou e saiu** pelo portão. Contar cruzamentos exige seguir a
-  pessoa entre quadros, e duas pessoas juntas viram uma. O contador da casa é o
+- **Não conta quem entrou e saiu** pelo portão. O rastreador segue a pessoa só enquanto há
+  alguém do lado de fora, e duas pessoas juntas viram uma. O contador da casa é o
   da presença, que é confiável.
 - **Não entende cena** (“tem louça na pia”). Isso pede um modelo de visão com
   linguagem, que é o degrau seguinte.

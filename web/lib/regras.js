@@ -19,7 +19,7 @@
 // (a regra ja tem o seu proprio horario). Ela NAO passa por cima da triagem: um
 // poste com 40% de "pessoa" continua nao sendo motivo para acordar ninguem.
 
-const TIPOS = ['person', 'vehicle', 'animal', 'arrival', 'departure', 'tamper', 'offline', 'portao', 'disco', 'resumo'];
+const TIPOS = ['person', 'invasao', 'vehicle', 'animal', 'arrival', 'departure', 'tamper', 'offline', 'portao', 'disco', 'resumo'];
 const DESTINOS = ['registro', 'painel', 'aviso'];
 const CANAIS = ['push', 'telegram', 'email'];
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;

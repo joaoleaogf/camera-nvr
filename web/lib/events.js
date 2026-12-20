@@ -28,6 +28,7 @@ const MERGE_MS = {
   motion: 45000,
   vehicle: 45000,  // carro manobrando para estacionar
   animal: 45000,
+  invasao: 60000,  // o mesmo pulo visto pelas duas faixas de uma vez nao vira dois avisos
   arrival: 0,      // chegada/saida ja vem com histerese da presenca
   departure: 0,
   note: 0,

@@ -99,7 +99,7 @@ tunnel.start();
 // Todo alerta de pessoa guarda se a casa estava vazia naquela hora: e o que
 // decide o aviso das cameras "so com a casa vazia" e o que o feed mostra depois.
 events.enriquecer = (ev) => {
-  if (!['person', 'vehicle', 'animal'].includes(ev.type)) return null;
+  if (!['person', 'invasao', 'vehicle', 'animal'].includes(ev.type)) return null;
   const vazia = presence.casaVazia();
   return vazia == null ? null : { casaVazia: vazia };
 };
@@ -132,7 +132,8 @@ events.on('event', async (ev) => {
   } else {
     if (!push.quer(ev.type)) return;
     // camera marcada como "so registrar": entra no feed, nao toca o celular
-    if (camEv && camEv.notify === false) return;
+    // (pular a grade avisa mesmo assim: e justamente o que a camera existe para pegar)
+    if (camEv && camEv.notify === false && ev.type !== 'invasao') return;
     // "so com a casa vazia": com alguem em casa, fica so no feed. Sem saber
     // (servidor acabou de subir, ninguem cadastrado), avisa.
     if (camEv && camEv.notifyWhen === 'empty' && ev.type === 'person' && vazia === false) return;
@@ -146,8 +147,9 @@ events.on('event', async (ev) => {
   const vaiPush = canais.includes('push') || (canais.length > 0 && !vaiTelegram && !vaiEmail);
   if (!vaiPush && !vaiTelegram && !vaiEmail) return;
   const emCasa = presence.state().quantos;
-  const titulo = ['person', 'vehicle', 'animal'].includes(ev.type)
+  let titulo = ['person', 'vehicle', 'animal'].includes(ev.type)
     ? (ev.zone || nomeCamera(ev.camId) || 'Movimento') + (vazia ? ' · casa vazia' : '')
+    : ev.type === 'invasao' ? `🚨 Pulou a grade${vazia ? ' · casa vazia' : ''}`
     : ({ tamper: 'Câmera sem imagem', offline: 'Câmera sem sinal', online: 'Câmera voltou',
       disco: 'Disco quase cheio', resumo: 'Resumo do dia', portao: 'Portão aberto' })[ev.type] || 'Casa';
   let corpo = ev.type === 'arrival' || ev.type === 'departure'
@@ -155,7 +157,7 @@ events.on('event', async (ev) => {
   // IA: so para alerta de pessoa que VAI tocar um celular (nao gasta com o que
   // fica so no feed). O aviso espera no maximo 6 s; se a descricao chegar
   // depois, ela ainda fica gravada no alerta (aparece no painel).
-  if (ev.type === 'person' && ev.snap && ia.ligada() && ((vaiPush && push.assinaturas.length) || vaiTelegram || vaiEmail)) {
+  if ((ev.type === 'person' || ev.type === 'invasao') && ev.snap && ia.ligada() && ((vaiPush && push.assinaturas.length) || vaiTelegram || vaiEmail)) {
     const fp = events.snapPath(ev.snap);
     const pedido = (fp ? ia.descreverArquivo(fp) : Promise.resolve(null)).then((descricao) => {
       if (descricao) events.anotar(ev, { descricao });

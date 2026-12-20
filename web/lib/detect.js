@@ -16,10 +16,25 @@ const { DvripClient } = require('./dvrip');
 const { rtspUrl, rtspInputArgs } = require('./config');
 const { streamName, frame } = require('./go2rtc');
 const Parados = require('./parados');
+const invasao = require('./invasao');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const RECONECTA_MS = 5000, RECONECTA_MAX_MS = 60000;
 const ANALISES_SIMULTANEAS = 2;
 const DESENHA_MS = 8000;
+// "Pulou a grade" (lib/invasao.js): com gente do lado de fora, a camera passa a
+// mandar SEGUIR_FPS quadros/s so para o rastreador, por SEGUIR_MS depois da
+// ultima vez que viu alguem na rua. O registro de pessoa continua no ritmo de
+// sempre (um quadro a cada detectIntervalSec): mais quadros ali so regravariam
+// o mesmo evento e gastariam um ffmpeg de desenho cada.
+const SEGUIR_FPS = 2;
+const SEGUIR_MS = 12000;
+const RECENTES = 16;          // ultimos quadros guardados para a foto em sequencia (~8 s)
+// Muda quando algo que exige religar o ffmpeg de quadros muda: credencial ou o
+// rastreador (2 quadros/s) ligado/desligado pelas zonas.
+const chaveDe = (cam) => `${cam.ip}|${cam.user}|${cam.pass}|${invasao.ativo(cam.zones) ? 'seguir' : ''}`;
 
 // Alarmes que valem uma olhada. O firmware varia bastante de versao para versao,
 // entao a lista e generosa: o YOLO filtra depois.
@@ -76,7 +91,7 @@ class Detector {
       if (modo === 'off') continue;
       querem.add(cam.id);
       const st = this.cams.get(cam.id);
-      if (st && st.modoDesejado === modo && st.chave === `${cam.ip}|${cam.user}|${cam.pass}`) continue;
+      if (st && st.modoDesejado === modo && st.chave === chaveDe(cam)) continue;
       if (st) this._desligar(st);
       this._ligar(cam, modo);
     }
@@ -99,11 +114,13 @@ class Detector {
 
   _ligar(cam, modo) {
     const st = {
-      id: cam.id, modo, modoDesejado: modo, chave: `${cam.ip}|${cam.user}|${cam.pass}`,
+      id: cam.id, modo, modoDesejado: modo, chave: chaveDe(cam),
       cliente: null, proc: null, timer: null, falhas: 0,
       conectado: false, ultimo: 0, ultimaAnalise: 0, erro: null,
       firmware: null, ultimaAmostra: 0, analisando: false,
-      parados: new Parados()   // veiculos/animais que ja estavam no quadro
+      parados: new Parados(),   // veiculos/animais que ja estavam no quadro
+      rastreador: new invasao.Rastreador(),   // "pulou a grade"
+      seguirAte: 0, ultimaNormal: 0, recentes: [], pulos: 0, ultimoPulo: 0
     };
     this.cams.set(cam.id, st);
     if (modo === 'alarm') this._alarme(cam, st); else this._movimento(cam, st);
@@ -216,10 +233,15 @@ class Detector {
     const cfg = this.getConfig();
     const seg = Math.max(1, Number(cam.detectIntervalSec) || Number(cfg.detectIntervalSec) || 3);
     const stream = cam.detectStream != null ? Number(cam.detectStream) : 1;
+    // Com rua e quintal desenhados, o ffmpeg ja entrega SEGUIR_FPS quadros/s e
+    // quem escolhe o que vai ao modelo e o laco abaixo. Decodificar custa o
+    // mesmo (a sub-stream inteira e decodificada de qualquer jeito); o que
+    // cresce e so o JPEG de 640 px, que e barato.
+    const seguir = invasao.ativo(cam.zones);
     const args = [
       '-hide_banner', '-loglevel', 'error', '-nostdin',
       ...rtspInputArgs(cam), '-i', (this.fonte && this.fonte(cam, stream)) || rtspUrl(cam, stream),
-      '-an', '-vf', `fps=1/${seg},scale=640:-2`,
+      '-an', '-vf', `fps=${seguir ? SEGUIR_FPS : `1/${seg}`},scale=640:-2`,
       '-q:v', '5', '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'
     ];
     let proc;
@@ -228,6 +250,7 @@ class Detector {
     st.proc = proc;
     st.conectado = true; st.erro = null;
     st.intervaloSeg = seg;
+    st.seguir = seguir;
 
     // Os JPEGs chegam colados no stdout: corta em SOI (FFD8) ... EOI (FFD9).
     // Dentro dos dados comprimidos um FF vem sempre seguido de 00, entao FFD9
@@ -242,13 +265,20 @@ class Detector {
         if (fim < 0) { if (ini > 0) buf = buf.subarray(ini); break; }
         const jpeg = Buffer.from(buf.subarray(ini, fim + 2));
         buf = buf.subarray(fim + 2);
+        const agora = Date.now();
         st.falhas = 0;
-        st.ultimaAmostra = Date.now();
+        st.ultimaAmostra = agora;
+        // quadro "normal" (o de sempre, a cada detectIntervalSec) ou extra, so
+        // para o rastreador, enquanto houver gente do lado de fora
+        const normal = !seguir || agora - st.ultimaNormal >= seg * 1000 - 250;
+        if (!normal && agora >= st.seguirAte) continue;
         // YOLO ocupado com esta camera: descarta o quadro em vez de enfileirar
-        // imagem velha -- o proximo chega em poucos segundos
+        // imagem velha -- o proximo chega logo
         if (st.analisando) continue;
+        if (normal) st.ultimaNormal = agora;
         st.analisando = true;
-        this._analisar(cam.id, 'quadro', false, jpeg).finally(() => { st.analisando = false; });
+        this._analisar(cam.id, 'quadro', false, jpeg, { registrar: normal })
+          .finally(() => { st.analisando = false; });
       }
       if (buf.length > 4e6) buf = Buffer.alloc(0);   // nunca deveria: lixo no stdout
     });
@@ -287,7 +317,7 @@ class Detector {
     return this._analisar(camId, motivo, true);
   }
 
-  async _analisar(camId, motivo, manual = false, jpegPronto = null) {
+  async _analisar(camId, motivo, manual = false, jpegPronto = null, opcoes = {}) {
     const cfg = this.getConfig();
     const cam = cfg.cameras.find(c => c.id === camId);
     if (!cam) return null;
@@ -316,24 +346,46 @@ class Detector {
       const objetos = await this.yolo.detectar(jpeg, grupos);
       const st = this.cams.get(cam.id);
       const zonas = cam.zones || [];
+      // Rua e passagem nunca geram alerta: existem so para o rastreador saber
+      // o que e lado de fora e onde fica o portao (no Portao 1 o portao de
+      // carro ocupa meio quadro, e quem passa na calcada pisa bem na frente
+      // dele). Quintal alerta como as zonas de sempre.
+      const alertam = zonas.filter(zn => ['alerta', 'quintal'].includes(invasao.tipoDa(zn)) && zn.points && zn.points.length >= 3);
+      const ruas = zonas.filter(zn => invasao.tipoDa(zn) === 'rua' && zn.points && zn.points.length >= 3);
       // Pe do objeto (base da caixa), nao o centro: e onde ele pisa que diz se
       // esta no portao ou na calcada do vizinho.
       const comZona = objetos.map(p => {
         const px = p.box.x + p.box.w / 2, py = p.box.y + p.box.h;
-        const z = zonas.find(zn => zn.points && zn.points.length >= 3 && dentro(px, py, zn.points));
-        return Object.assign({}, p, { zone: z ? z.name : null, zoneId: z ? z.id : null });
+        const z = alertam.find(zn => dentro(px, py, zn.points));
+        const naRua = ruas.some(zn => dentro(px, py, zn.points));
+        return Object.assign({}, p, { zone: z ? z.name : null, zoneId: z ? z.id : null, naRua });
       });
       const pessoas = comZona.filter(p => p.grupo === 'pessoa');
       // "ultimo" no modo de quadros = a ultima vez que HOUVE gente no quadro,
       // dentro da zona ou nao. E o que responde "passei na frente e ele viu?"
       if (st && pessoas.length && motivo === 'quadro') st.ultimo = Date.now();
 
+      // Pulou a grade? Todo quadro (normal ou extra) alimenta o rastreador, com
+      // todas as pessoas, de qualquer zona: e justamente a passagem da rua
+      // para o quintal que ele procura.
+      if (st && motivo === 'quadro' && invasao.ativo(zonas)) {
+        const t = Date.now();
+        st.recentes.push({ t, jpeg });
+        if (st.recentes.length > RECENTES) st.recentes.shift();
+        const pulos = st.rastreador.atualizar(pessoas, t, zonas);
+        if (st.rastreador.temGenteFora(t)) st.seguirAte = t + SEGUIR_MS;
+        for (const pulo of pulos) await this._registrarPulo(cam, st, pulo).catch(e =>
+          this.log('detect', `${cam.id}: pulo detectado, mas o registro falhou (${e.message})`));
+      }
       // Com zonas definidas, quem esta fora delas nao conta: e assim que a rua,
-      // a calcada e o quintal do vizinho param de gerar alerta.
-      const naZona = (lista) => (zonas.length ? lista.filter(p => p.zone) : lista);
-      const resultado = { pessoas, ignorado: true };
-
+      // a calcada e o quintal do vizinho param de gerar alerta. So com a rua
+      // desenhada, vale o quadro inteiro menos ela.
+      const naZona = (lista) => (alertam.length ? lista.filter(p => p.zone) : lista.filter(p => !p.naRua));
       const gente = naZona(pessoas);
+      // quadro extra do modo seguir: ja serviu ao rastreador
+      if (opcoes.registrar === false) return { pessoas, ignorado: true, soRastreio: true };
+
+      const resultado = { pessoas, ignorado: true };
       if (gente.length) {
         const r = await this._registrar(cam, jpeg, 'person', gente, motivo);
         Object.assign(resultado, { ignorado: false, ev: r.ev, novo: r.novo });
@@ -385,6 +437,62 @@ class Detector {
     const fora = ev.triagem && ev.triagem.passa === false ? ` -- so no registro: ${ev.triagem.motivo}` : '';
     if (novo || fora) this.log('detect', `${cam.id}: ${ev.text} (${motivo})${fora}`);
     return { ev, novo };
+  }
+
+  // Pulo confirmado: a foto e uma tira de 3 quadros (na rua, em cima da mureta,
+  // no quintal), que conta a historia de uma olhada -- um quadro so do quintal
+  // pareceria um morador qualquer.
+  async _registrarPulo(cam, st, pulo) {
+    const acha = (p) => p && (st.recentes.find(r => r.t === p.t) || null);
+    const meio = pulo.noMuro.length ? pulo.noMuro[Math.floor(pulo.noMuro.length / 2)] : null;
+    const cenas = [[pulo.deRua, acha(pulo.deRua)], [meio, acha(meio)], [pulo.atual, acha(pulo.atual)]]
+      .filter(([p, r]) => p && r);
+    const marcadas = [];
+    for (const [p, r] of cenas) marcadas.push(await this._marcar(r.jpeg, [p]).catch(() => r.jpeg));
+    const foto = marcadas.length > 1 ? await this._tira(marcadas).catch(() => marcadas[marcadas.length - 1])
+      : marcadas[0];
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const snap = foto ? this.events.saveSnap(id, foto) : null;
+    const onde = pulo.zona || cam.name;
+    st.pulos++; st.ultimoPulo = Date.now();
+    const { ev, novo } = this.events.add({
+      type: 'invasao', camId: cam.id, zone: pulo.zona || null, count: 1, score: pulo.noQuintal.score,
+      snap, text: `Pulou a grade · ${onde}`,
+      meta: {
+        boxes: [pulo.atual.box], segundos: pulo.segundos, trilha: pulo.trilha,
+        caminho: [pulo.deRua, ...pulo.noMuro, pulo.noQuintal].map(p => ({
+          x: +p.x.toFixed(3), y: +p.y.toFixed(3), faixa: p.faixa, t: p.t }))
+      }
+    });
+    this.log('detect', `${cam.id}: ${ev.text} (da rua ao quintal em ${pulo.segundos} s, sem passar pelo portao)` +
+      (novo ? '' : ' -- junto do aviso anterior'));
+    return ev;
+  }
+
+  // JPEGs do mesmo tamanho lado a lado. O ffmpeg nao le varias imagens do
+  // mesmo stdin, entao passam por arquivos temporarios.
+  async _tira(jpegs) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvr-pulo-'));
+    try {
+      const entradas = [];
+      jpegs.forEach((j, i) => { const f = path.join(dir, `${i}.jpg`); fs.writeFileSync(f, j); entradas.push('-i', f); });
+      const filtro = jpegs.map((_, i) => `[${i}:v]scale=640:-2[v${i}]`).join(';') + ';' +
+        jpegs.map((_, i) => `[v${i}]`).join('') + `hstack=inputs=${jpegs.length}`;
+      const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', ...entradas,
+        '-filter_complex', filtro, '-frames:v', '1', '-q:v', '5', '-f', 'mjpeg', 'pipe:1'];
+      return await new Promise((resolve, reject) => {
+        const proc = spawn(this.getConfig().ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        const partes = [];
+        const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch (_) {} }, DESENHA_MS);
+        proc.stdout.on('data', d => partes.push(d));
+        proc.on('error', (e) => { clearTimeout(timer); reject(e); });
+        proc.on('close', () => {
+          clearTimeout(timer);
+          const out = Buffer.concat(partes);
+          out.length ? resolve(out) : reject(new Error('ffmpeg nao montou a tira'));
+        });
+      });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
   // Desenha a caixa em volta de cada pessoa. Vale o ffmpeg extra: no aviso do
@@ -441,7 +549,9 @@ class Detector {
     for (const [id, st] of this.cams) {
       out[id] = { modo: st.modo, modoDesejado: st.modoDesejado, conectado: st.conectado,
         ultimo: st.ultimo || null, erro: st.erro, firmware: st.firmware,
-        ultimaAmostra: st.ultimaAmostra || null, intervaloSeg: st.intervaloSeg || null };
+        ultimaAmostra: st.ultimaAmostra || null, intervaloSeg: st.intervaloSeg || null,
+        // "pulou a grade": ligado (rua + quintal desenhados), seguindo alguem agora, pulos desde que subiu
+        invasao: st.seguir ? { seguindo: Date.now() < st.seguirAte, pulos: st.pulos, ultimo: st.ultimoPulo || null } : null };
     }
     return { cameras: out, modelo: this.yolo.status(), analisando: this.analisando, fila: this.fila.length };
   }

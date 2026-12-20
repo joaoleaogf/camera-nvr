@@ -166,8 +166,10 @@ function normalizeZones(zones) {
       .map(pt => Array.isArray(pt) ? [Number(pt[0]), Number(pt[1])] : null)
       .filter(pt => pt && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
     if (points.length < 3) return null;
-    return { id: z.id || `z${i + 1}`, name: String(z.name || `zona ${i + 1}`).slice(0, 40), points };
-  }).filter(Boolean).slice(0, 8);
+    // tipo: 'alerta' (o de sempre), ou as faixas do "pulou a grade" (lib/invasao.js)
+    const tipo = ['rua', 'quintal', 'passagem'].includes(z.tipo) ? z.tipo : 'alerta';
+    return { id: z.id || `z${i + 1}`, name: String(z.name || `zona ${i + 1}`).slice(0, 40), tipo, points };
+  }).filter(Boolean).slice(0, 12);
 }
 
 // Triagem: numeros fora de faixa (ou texto no lugar de numero, vindo de um
