@@ -1408,7 +1408,7 @@ resolverCasa().then(async (ok) => {
 //            apagado pela triagem; ela só decide o que sobe para a primeira
 //            lista. Daqui se descobre qual número mexer em Ajustes → Detecção.
 const ICONE_ALERTA = { person: '🧍', vehicle: '🚗', animal: '🐾', arrival: '🏠', departure: '🚪', tamper: '⚠️', motion: '👀', note: '🔔',
-  offline: '📵', online: '✅', disco: '💾', resumo: '📋', portao: '🔓' };
+  offline: '📵', online: '✅', disco: '💾', resumo: '📋', portao: '🔓', invasao: '🚨' };
 const quando = (ms) => {
   const s = Math.floor((Date.now() - ms) / 1000);
   if (s < 60) return 'agora';
@@ -1504,7 +1504,7 @@ const barrado = (e) => !!(e.triagem && e.triagem.passa === false);
 const REGRA_FORA = { confianca: 'confiança baixa', longe: 'longe demais',
   passagem: 'passou reto', enxurrada: 'muitos alertas seguidos', regra: 'regra da casa' };
 // so estes tipos tem imagem para ver: "camera sem sinal" nao tem o que tocar
-const COM_VIDEO = new Set(['person', 'vehicle', 'animal', 'motion', 'tamper', 'portao']);
+const COM_VIDEO = new Set(['person', 'invasao', 'vehicle', 'animal', 'motion', 'tamper', 'portao']);
 // Sessoes: alertas seguidos da mesma camera e zona (menos de 15 min entre um e
 // outro) viram um cartao so -- "Pessoa · Cozinha · 9×, das 21:03 as 21:30" no
 // lugar de nove linhas iguais. Tocar no cartao abre a lista dele.
@@ -1553,13 +1553,18 @@ function cartaoAlerta(e, extra = {}) {
   const temVideo = !!cam && COM_VIDEO.has(e.type);
   const acao = extra.sessao ? 'abrir a lista' : 'ver a gravação';
   const descricao = e.meta && e.meta.descricao;
+  // rosto reconhecido no PC (lib/rostos.js): o nome vai na frente do titulo
+  const quem = (e.meta && e.meta.quem) || [];
+  const nomes = [...new Set(quem.filter(q => q.nome).map(q => q.nome))];
+  const semNome = quem.some(q => q.grupo);
+  const titulo = (nomes.length ? `${nomes.join(', ')} · ` : '') + (e.text || e.type) + (!nomes.length && semNome ? ' · rosto desconhecido' : '');
   return `<article class="alerta tipo-${e.type} ${extra.novo ? 'novo' : ''} ${temVideo || extra.sessao ? 'com-video' : ''} ${incerto ? 'incerto' : ''} ${fora ? 'filtrado' : ''} ${extra.classe || ''}"
       data-id="${escapa(e.id)}" ${extra.sessao ? `data-sessao="${escapa(extra.sessao)}"` : ''}
       ${temVideo || extra.sessao ? `role="button" tabindex="0" aria-label="${escapa((e.text || e.type) + ' — ' + acao)}"` : ''}>
       ${e.snap ? `<img alt="" data-snap="${escapa(e.snap)}">`
         : `<div class="marca">${ICONE_ALERTA[e.type] || '🔔'}</div>`}
       <div class="corpo">
-        <p class="titulo">${escapa(e.text || e.type)}${extra.vezes ? ` <span class="vezes">${extra.vezes}×</span>` : ''}</p>
+        <p class="titulo">${escapa(titulo)}${extra.vezes ? ` <span class="vezes">${extra.vezes}×</span>` : ''}</p>
         ${descricao ? `<p class="descricao">${escapa(descricao.charAt(0).toUpperCase() + descricao.slice(1))}</p>` : ''}
         ${fora ? `<p class="fora-triagem">${extra.sessao ? 'Não viraram' : 'Não virou'} alerta: ${escapa(fora)}</p>` : ''}
         ${sub ? `<p class="sub">${escapa(sub)}</p>` : ''}

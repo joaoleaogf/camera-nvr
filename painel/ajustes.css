@@ -37,14 +37,14 @@
 .aj-linha { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .aj-linha > * { flex: 1 1 170px; min-width: 0; }
 .aj-campo { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 13.5px; }
-.aj-campo input, .aj-campo select, .aj-campo textarea, .aj-linha > input, .aj-curto {
+.aj-campo input, .aj-campo select, .aj-campo textarea, .aj-linha > input, .aj-linha > select, .aj-curto {
   background: rgba(0, 0, 0, .3); border: 1px solid var(--edge); border-radius: 10px; color: var(--text);
   padding: 10px 12px; font: inherit; font-size: 15.5px; min-height: 44px; width: 100%;
 }
 .aj-curto { width: auto; flex: 0 0 auto !important; }
 .aj-campo textarea { min-height: 80px; font-family: ui-monospace, monospace; font-size: 14px; }
 .aj-campo input:focus, .aj-campo select:focus, .aj-campo textarea:focus, .aj-linha > input:focus { outline: none; border-color: var(--lamp); }
-.aj-campo select option { background: #1A1C1F; }
+.aj-campo select option, .aj-linha > select option { background: #1A1C1F; }
 .aj-check { display: flex; align-items: center; gap: 10px; font-size: 15px; min-height: 36px; cursor: pointer; }
 .aj-check input { width: 18px; height: 18px; accent-color: var(--lamp); flex: none; margin: 0; }
 .aj-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 14px; }
@@ -156,3 +156,14 @@ a.btn-lamp { color: #1A1204; }
 .aj-regra { display: flex; align-items: center; gap: 6px; }
 .aj-regra .aj-pessoa { flex: 1 1 auto; min-width: 0; }
 .aj-regra .btn { flex: none; }
+
+/* rostos */
+.aj-sub { font: 600 15px/1.2 var(--cond); margin: 6px 0 0; color: var(--muted); }
+.aj-rostos { display: flex; flex-direction: column; }
+.aj-rosto { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--edge); flex-wrap: wrap; }
+.aj-rosto:first-child { border-top: 0; }
+.aj-rosto-fotos { display: flex; gap: 4px; }
+.aj-rosto-fotos img { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: #0B0C0E; }
+.aj-rosto-txt { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; min-width: 0; }
+.aj-rosto-txt b { font: 600 16px/1.2 var(--cond); }
+.aj-rosto .aj-linha { flex-wrap: wrap; }

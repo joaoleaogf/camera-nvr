@@ -49,7 +49,7 @@ async function atualizar() {
 //  MARCACAO
 // =============================================================================
 const SECOES = [
-  ['cameras', 'Câmeras'], ['moradores', 'Moradores'], ['avisos', 'Avisos'], ['ia', 'IA'],
+  ['cameras', 'Câmeras'], ['moradores', 'Moradores'], ['rostos', 'Rostos'], ['avisos', 'Avisos'], ['ia', 'IA'],
   ['gravacao', 'Gravação'], ['deteccao', 'Detecção'], ['acesso', 'Acesso'], ['registro', 'Registro']
 ];
 
@@ -74,7 +74,25 @@ function montar() {
       <div class="glass aj-card">
         <div id="ajPessoas" class="aj-pessoas"></div>
         <p id="ajPresenca" class="aj-ajuda"></p>
-        <p class="aj-ajuda">Quem está em casa vem do celular no Wi-Fi (nada de reconhecer rosto). É isso que decide "avisar só com a casa vazia" e a privacidade das câmeras de dentro.</p>
+        <p class="aj-ajuda">Quem está em casa vem do celular no Wi-Fi, não da câmera (o rosto, em Rostos, só dá nome ao alerta). É isso que decide "avisar só com a casa vazia" e a privacidade das câmeras de dentro.</p>
+      </div>
+    </section>
+
+    <section class="aj-sec" id="aj-rostos">
+      <div class="aj-cab"><h2>Rostos</h2>
+        <label class="aj-check"><input type="checkbox" id="ajRostosLigado"> reconhecer rostos</label></div>
+      <div class="glass aj-card">
+        <p class="aj-ajuda">Quem aparece <b>no quintal</b>, perto da câmera, tem o rosto comparado com os conhecidos, num quadro HD e só aqui no PC. Nada vai para a internet: nem a foto do rosto, nem o “vetor” que o identifica. Quem aparece sempre e ainda não tem nome entra em <b>Frequentes</b>: é só dizer quem é. Câmera sem zona “Quintal” não reconhece ninguém.</p>
+        <p id="ajRostosStatus" class="aj-ajuda"></p>
+        <h3 class="aj-sub">Conhecidos</h3>
+        <div id="ajRostosPessoas" class="aj-rostos"></div>
+        <div class="aj-linha">
+          <input id="ajRostoNome" placeholder="Nome (ex.: Maria, diarista)" class="aj-cresce">
+          <label class="btn" for="ajRostoArq">Cadastrar por foto…</label>
+          <input type="file" id="ajRostoArq" accept="image/*" hidden>
+        </div>
+        <h3 class="aj-sub">Frequentes sem nome</h3>
+        <div id="ajRostosGrupos" class="aj-rostos"></div>
       </div>
     </section>
 
@@ -429,6 +447,7 @@ function montar() {
     <div class="glass aj-janela aj-janela-larga">
       <h3>Zonas de alerta · <span id="ajZonaCam"></span></h3>
       <p class="aj-ajuda">Toque para marcar os cantos da área e feche com <b>Concluir zona</b>. Só quem <b>pisa dentro</b> de uma zona gera alerta — sem zona nenhuma, a câmera inteira conta. Cantos perto da borda grudam nela.</p>
+      <p class="aj-ajuda"><b>Pulou a grade:</b> desenhe uma zona <b>Rua</b> (do topo da mureta para cima, o lado de fora), uma <b>Quintal</b> (o piso do lado de dentro) e uma <b>Passagem</b> sobre o portão. Quem sai da rua e aparece no quintal sem passar pela passagem vira o alerta 🚨. A face da mureta fica sem zona: é onde o pé de quem escala aparece. Rua e Passagem só servem ao “pulou a grade”: nunca geram alerta de pessoa sozinhas.</p>
       <div class="aj-zona-palco">
         <img id="ajZonaImg" alt="">
         <div id="ajZonaSemFoto" class="aj-zona-sem" hidden>Sem imagem desta câmera agora. Dá para desenhar assim mesmo.</div>
@@ -436,6 +455,10 @@ function montar() {
       </div>
       <div class="aj-linha">
         <input id="ajZonaNome" placeholder="Nome da zona (ex.: Portão 2)" class="aj-cresce">
+        <select id="ajZonaTipo" aria-label="Tipo da zona">
+          <option value="alerta">Alerta</option><option value="quintal">Quintal (dentro)</option>
+          <option value="rua">Rua (fora)</option><option value="passagem">Passagem (portão)</option>
+        </select>
         <button type="button" class="btn btn-lamp" id="ajZonaConcluir">Concluir zona</button>
         <button type="button" class="btn" id="ajZonaDesfazer">Desfazer</button>
       </div>
@@ -459,6 +482,7 @@ function render() {
   if (!st) return;
   renderCameras();
   renderPessoas();
+  renderRostos();
   renderAvisos();
   renderRegras();
   renderTelegram();
@@ -542,9 +566,15 @@ function estadoDeteccao(cam) {
   const zonas = cam.zones || [];
   if (!zonas.length) partes.push('<b>sem zona</b> (o quadro inteiro alerta)');
   else {
-    const pequenas = zonas.filter(z => areaZona(z) < 0.03).map(z => z.name);
+    const pequenas = zonas.filter(z => z.tipo !== 'passagem' && areaZona(z) < 0.03).map(z => z.name);
     partes.push(`${zonas.length} zona${zonas.length > 1 ? 's' : ''}: ${zonas.map(z => h(z.name)).join(', ')}`);
     if (pequenas.length) partes.push(`<b class="aj-aviso">zona pequena demais (${pequenas.map(h).join(', ')}) — redesenhe</b>`);
+  }
+  const tipos = new Set(zonas.map(z => z.tipo));
+  if (tipos.has('rua') && tipos.has('quintal')) {
+    const inv = d && d.invasao;
+    partes.push(`🚨 pulou a grade: ${inv && inv.seguindo ? '<b>seguindo alguém</b>' : 'de olho'}` +
+      (inv && inv.ultimo ? ` · último ${ha(inv.ultimo)}` : '') + (tipos.has('passagem') ? '' : ' · <b class="aj-aviso">sem passagem desenhada: quem entra pelo portão vai disparar</b>'));
   }
   if (cam.notify === false) partes.push('🔕 só registra');
   else if (cam.notifyWhen === 'empty') partes.push('🏠 avisa só com a casa vazia');
@@ -591,8 +621,133 @@ function renderAvisos() {
   f.quietTo.value = (n.quiet && n.quiet.to) || '';
 }
 
+// ---- rostos --------------------------------------------------------------------
+// Vem de /api/rostos (fora do /api/state: e dado do dono e muda pouco). Busca a
+// cada 30 s e so redesenha se mudou e ninguem esta digitando na secao -- senao
+// o nome que a pessoa esta escrevendo sumiria no meio.
+let rostosDados = null, rostosEm = 0, rostosChave = '';
+async function renderRostos(forcar = false) {
+  if (!forcar && Date.now() - rostosEm < 30000) return;
+  rostosEm = Date.now();
+  try { rostosDados = await ctx.api('rostos'); } catch (_) { return; }
+  const chave = JSON.stringify(rostosDados);
+  const sec = $('#aj-rostos');
+  if (!forcar && (chave === rostosChave || sec.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) return;
+  rostosChave = chave;
+  const d = rostosDados;
+  $('#ajRostosLigado').checked = d.ligado;
+  $('#ajRostosStatus').innerHTML = d.status.ok ? '' : `<b class="aj-aviso">${h(d.status.motivo)}</b>`;
+  const fotos = (lista) => `<span class="aj-rosto-fotos">${lista.map(f => `<img data-rosto-foto="${h(f)}" alt="" hidden>`).join('')}</span>`;
+  $('#ajRostosPessoas').innerHTML = d.pessoas.map(p => `
+    <div class="aj-rosto" data-pessoa="${h(p.id)}">
+      ${fotos(p.fotos.slice(0, 3))}
+      <div class="aj-rosto-txt"><b>${h(p.nome)}</b>
+        <span class="aj-mudo">${p.amostras} foto${p.amostras === 1 ? '' : 's'} · ${p.visitas} visita${p.visitas === 1 ? '' : 's'}${p.ultima ? ` · visto ${ha(p.ultima)}` : ''}</span>
+        <label class="aj-check"><input type="checkbox" data-rosto-avisar ${p.avisar ? 'checked' : ''}> avisar no celular quando for ele(a)</label></div>
+      <div class="aj-botoes"><label class="btn" for="ajRostoArq-${h(p.id)}">+ foto</label>
+        <input type="file" id="ajRostoArq-${h(p.id)}" data-rosto-mais accept="image/*" hidden>
+        <button type="button" class="btn" data-rosto-esquecer-pessoa>Esquecer</button></div>
+    </div>`).join('') || '<span class="aj-mudo">Ninguém cadastrado ainda. Dê nome a um frequente abaixo, ou cadastre por foto.</span>';
+  const freq = d.grupos.filter(g => g.frequente), resto = d.grupos.length - freq.length;
+  const opcoes = d.pessoas.map(p => `<option value="${h(p.id)}">${h(p.nome)}</option>`).join('');
+  $('#ajRostosGrupos').innerHTML = freq.map(g => `
+    <div class="aj-rosto" data-grupo="${h(g.id)}">
+      ${fotos(g.fotos)}
+      <div class="aj-rosto-txt"><b>${g.visitas} visita${g.visitas === 1 ? '' : 's'} em ${g.dias} dia${g.dias === 1 ? '' : 's'}</b>
+        <span class="aj-mudo">visto ${ha(g.ultima)} · desde ${new Date(g.primeira).toLocaleDateString('pt-BR')}</span>
+        ${g.sugestao ? `<span>📶 parece ser <b>${h(g.sugestao.nome)}</b>: ${g.sugestao.casou} de ${g.sugestao.de} visitas bateram com a chegada do celular dele(a) <button type="button" class="btn" data-rosto-sugestao="${h(g.sugestao.nome)}" data-morador="${h(g.sugestao.morador)}">É ${h(g.sugestao.nome)}</button></span>` : ''}
+        <div class="aj-linha"><input placeholder="Quem é?" data-rosto-nome class="aj-cresce">
+          <button type="button" class="btn btn-lamp" data-rosto-nomear>Dar nome</button>
+          ${opcoes ? `<select data-rosto-junta><option value="">… ou é alguém já cadastrado</option>${opcoes}</select>` : ''}
+          <button type="button" class="btn" data-rosto-esquecer-grupo>Esquecer</button></div></div>
+    </div>`).join('') || '<span class="aj-mudo">Ninguém frequente ainda: um rosto entra aqui quando volta em outra visita ou outro dia.</span>';
+  if (resto) $('#ajRostosGrupos').insertAdjacentHTML('beforeend', `<p class="aj-mudo">+${resto} rosto${resto === 1 ? '' : 's'} visto${resto === 1 ? '' : 's'} uma vez só (somem sozinhos em 7 dias se não voltarem).</p>`);
+  for (const img of $$('#aj-rostos img[data-rosto-foto]')) {
+    img.onload = () => { img.hidden = false; };
+    ctx.mediaUrl(`rostos/foto/${encodeURIComponent(img.dataset.rostoFoto)}`).then(u => { img.src = u; }).catch(() => {});
+  }
+}
+
+// Foto do celular (HEIC vira JPEG no navegador, PNG idem): passa pelo canvas,
+// no maximo 1600 px, e vai como JPEG em base64.
+function fotoParaJpeg(arquivo) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(arquivo);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      resolve(cv.toDataURL('image/jpeg', 0.92));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('não consegui abrir esta imagem')); };
+    img.src = url;
+  });
+}
+
+function ligarRostos() {
+  const sec = $('#aj-rostos');
+  const enviarFoto = async (arquivo, corpo, rota) => {
+    if (!arquivo) return;
+    try {
+      ctx.toast('Procurando o rosto na foto…');
+      const r = await ctx.api(rota, { method: 'POST', body: Object.assign({ foto: await fotoParaJpeg(arquivo) }, corpo) });
+      ctx.toast(`${r.nome}: rosto guardado (${r.larguraPx} px)` + (r.juntou ? ` · juntei ${r.juntou} frequente${r.juntou > 1 ? 's' : ''}` : '') +
+        (r.rostos > 1 ? ` · a foto tinha ${r.rostos} rostos, usei o maior` : ''));
+      await renderRostos(true);
+    } catch (ex) { ctx.toast(ex.message); }
+  };
+  $('#ajRostosLigado').addEventListener('change', async (e) => {
+    try { await ctx.api('rostos/config', { method: 'POST', body: { ligado: e.target.checked } }); await renderRostos(true); }
+    catch (ex) { ctx.toast(ex.message); }
+  });
+  $('#ajRostoArq').addEventListener('change', async (e) => {
+    const nome = $('#ajRostoNome').value.trim();
+    if (!nome) { e.target.value = ''; return ctx.toast('Escreva o nome antes de escolher a foto.'); }
+    await enviarFoto(e.target.files[0], { nome }, 'rostos/pessoas');
+    e.target.value = ''; $('#ajRostoNome').value = '';
+  });
+  sec.addEventListener('change', async (e) => {
+    const p = e.target.closest('[data-pessoa]'), g = e.target.closest('[data-grupo]');
+    try {
+      if (p && e.target.matches('[data-rosto-mais]')) { await enviarFoto(e.target.files[0], {}, `rostos/pessoas/${encodeURIComponent(p.dataset.pessoa)}/foto`); e.target.value = ''; }
+      if (p && e.target.matches('[data-rosto-avisar]')) {
+        await ctx.api(`rostos/pessoas/${encodeURIComponent(p.dataset.pessoa)}`, { method: 'POST', body: { avisar: e.target.checked } });
+      }
+      if (g && e.target.matches('[data-rosto-junta]') && e.target.value) {
+        await ctx.api(`rostos/grupos/${encodeURIComponent(g.dataset.grupo)}/nomear`, { method: 'POST', body: { pessoaId: e.target.value } });
+        ctx.toast('Juntei'); await renderRostos(true);
+      }
+    } catch (ex) { ctx.toast(ex.message); }
+  });
+  sec.addEventListener('click', async (e) => {
+    const p = e.target.closest('[data-pessoa]'), g = e.target.closest('[data-grupo]');
+    try {
+      if (g && e.target.matches('[data-rosto-nomear]')) {
+        const nome = g.querySelector('[data-rosto-nome]').value.trim();
+        if (!nome) return ctx.toast('Escreva o nome.');
+        await ctx.api(`rostos/grupos/${encodeURIComponent(g.dataset.grupo)}/nomear`, { method: 'POST', body: { nome } });
+        ctx.toast(`Agora é ${nome}`); await renderRostos(true);
+      } else if (g && e.target.matches('[data-rosto-sugestao]')) {
+        const nome = e.target.dataset.rostoSugestao;
+        await ctx.api(`rostos/grupos/${encodeURIComponent(g.dataset.grupo)}/nomear`, { method: 'POST', body: { nome, morador: e.target.dataset.morador } });
+        ctx.toast(`Agora é ${nome}`); await renderRostos(true);
+      } else if (g && e.target.matches('[data-rosto-esquecer-grupo]')) {
+        await ctx.api(`rostos/grupos/${encodeURIComponent(g.dataset.grupo)}`, { method: 'DELETE' });
+        await renderRostos(true);
+      } else if (p && e.target.matches('[data-rosto-esquecer-pessoa]')) {
+        if (!confirm('Esquecer esta pessoa e apagar as fotos do rosto dela?')) return;
+        await ctx.api(`rostos/pessoas/${encodeURIComponent(p.dataset.pessoa)}`, { method: 'DELETE' });
+        await renderRostos(true);
+      }
+    } catch (ex) { ctx.toast(ex.message); }
+  });
+}
+
 // ---- regras da casa -----------------------------------------------------------
-const REGRA_TIPOS = [['person', 'Pessoa'], ['vehicle', 'Veículo'], ['animal', 'Animal'], ['arrival', 'Alguém chegou'],
+const REGRA_TIPOS = [['person', 'Pessoa'], ['invasao', 'Pulou a grade'], ['vehicle', 'Veículo'], ['animal', 'Animal'], ['arrival', 'Alguém chegou'],
   ['departure', 'Alguém saiu'], ['tamper', 'Câmera sem imagem'], ['offline', 'Câmera sem sinal'],
   ['portao', 'Portão aberto'], ['disco', 'Disco quase cheio']];
 const REGRA_DESTINO = { aviso: '🔔 aviso no celular', painel: '📋 painel', registro: '🗄 só registro' };
@@ -1094,6 +1249,8 @@ function ligar() {
     location.reload();
   });
 
+  ligarRostos();
+
   // zonas
   $('#ajZonaCanvas').addEventListener('click', (e) => {
     const r = e.target.getBoundingClientRect();
@@ -1103,7 +1260,10 @@ function ligar() {
   $('#ajZonaDesfazer').addEventListener('click', () => { emCurso.pop(); desenharZonas(); });
   $('#ajZonaConcluir').addEventListener('click', () => {
     if (emCurso.length < 3) return ctx.toast('Uma zona precisa de pelo menos 3 cantos.');
-    zonas.push({ id: 'z' + (zonas.length + 1), name: $('#ajZonaNome').value.trim() || `zona ${zonas.length + 1}`, points: emCurso });
+    const tipo = $('#ajZonaTipo').value || 'alerta';
+    let id = zonas.length + 1;
+    while (zonas.some(z => z.id === 'z' + id)) id++;
+    zonas.push({ id: 'z' + id, name: $('#ajZonaNome').value.trim() || (ZONA_TIPO[tipo] || {}).nome || `zona ${id}`, tipo, points: emCurso });
     emCurso = []; $('#ajZonaNome').value = '';
     desenharZonas();
   });
@@ -1339,6 +1499,14 @@ async function desvincular() {
 
 // ---- editor de zonas ----------------------------------------------------------
 let zonaCam = null, zonas = [], emCurso = [], caixas = [];
+// Cor e nome padrao de cada tipo de zona (lib/invasao.js no gravador)
+const ZONA_TIPO = {
+  alerta: { cor: 'rgb(243,165,59)', nome: '' },
+  quintal: { cor: 'rgb(111,207,127)', nome: 'Quintal' },
+  rua: { cor: 'rgb(120,160,240)', nome: 'Rua' },
+  passagem: { cor: 'rgb(230,110,200)', nome: 'Passagem' }
+};
+const corZona = (z) => (ZONA_TIPO[z.tipo] || ZONA_TIPO.alerta).cor;
 // Canto perto da borda gruda NA borda: a pessoa mais perto da camera tem os pes
 // no limite do quadro, e uma zona que para em 0,97 nao a pegaria -- sem aviso.
 const GRUDA = 0.04;
@@ -1377,7 +1545,7 @@ function desenharZonas() {
     pts.forEach(p => { ctx2.beginPath(); ctx2.arc(p[0] * W, p[1] * H, 4, 0, 7); ctx2.fillStyle = cor; ctx2.fill(); });
   };
   zonas.forEach(z => {
-    pinta(z.points, 'rgb(243,165,59)', true);
+    pinta(z.points, corZona(z), true);
     ctx2.fillStyle = '#fff'; ctx2.font = '600 14px system-ui';
     ctx2.fillText(z.name, z.points[0][0] * W + 6, z.points[0][1] * H - 6);
   });
@@ -1390,7 +1558,7 @@ function desenharZonas() {
     ctx2.fillStyle = 'rgb(111,207,127)'; ctx2.fill();
   });
   $('#ajZonaLista').innerHTML = zonas.map((z, i) =>
-    `<span class="aj-chip">${h(z.name)} <b data-aj-tirar="${i}" role="button" aria-label="Tirar ${h(z.name)}">✕</b></span>`).join('')
+    `<span class="aj-chip" style="border-color:${corZona(z)}">${h(z.name)}${z.tipo && z.tipo !== 'alerta' ? ` <span class="aj-mudo">· ${h(z.tipo)}</span>` : ''} <b data-aj-tirar="${i}" role="button" aria-label="Tirar ${h(z.name)}">✕</b></span>`).join('')
     || '<span class="aj-mudo">Sem zona: o quadro inteiro gera alerta.</span>';
 }
 async function testarZona(e) {
